@@ -12,7 +12,11 @@ import { formatVnd, isNegativeVnd, isPositiveVnd } from '@/lib/vndCurrency';
 import { teacherEarningsService } from '@/services/teacher-earnings.service';
 import { LedgerEntryType, TeacherTransactionsData } from '@/types/commission-earnings';
 
-export function TeacherTransactionsPanel() {
+interface TeacherTransactionsPanelProps {
+  refreshKey?: number;
+}
+
+export function TeacherTransactionsPanel({ refreshKey = 0 }: TeacherTransactionsPanelProps) {
   const [page, setPage] = useState(1);
   const [limit] = useState(20);
   const [entryType, setEntryType] = useState<'' | LedgerEntryType>('');
@@ -56,7 +60,7 @@ export function TeacherTransactionsPanel() {
       if (!controller.signal.aborted) void fetchTransactions(controller.signal);
     });
     return () => controller.abort();
-  }, [fetchTransactions]);
+  }, [fetchTransactions, refreshKey]);
 
   const totalPages = data?.pagination.totalPages || 0;
   const total = data?.pagination.total || 0;
@@ -80,6 +84,9 @@ export function TeacherTransactionsPanel() {
               <option value="">Tất cả loại bút toán</option>
               <option value="earning_recognized">Ghi nhận thu nhập (EARNING_RECOGNIZED)</option>
               <option value="earning_released">Mở khóa khả dụng (EARNING_RELEASED)</option>
+              <option value="payout_requested">Tạm giữ rút tiền (PAYOUT_REQUESTED)</option>
+              <option value="payout_released">Hoàn trả ví rút tiền (PAYOUT_RELEASED)</option>
+              <option value="payout_paid">Đã chi trả ngân hàng (PAYOUT_PAID)</option>
             </select>
           </div>
 
@@ -163,21 +170,22 @@ export function TeacherTransactionsPanel() {
                 <th className="py-3 px-3">Loại bút toán</th>
                 <th className="py-3 px-3 text-right">Biến động Tạm giữ</th>
                 <th className="py-3 px-3 text-right">Biến động Khả dụng</th>
-                <th className="py-3 px-4">Diễn giải / Mã thu nhập</th>
+                <th className="py-3 px-3 text-right">Chờ rút / Đã trả</th>
+                <th className="py-3 px-4">Diễn giải / Tham chiếu</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#f7f1ff] dark:divide-[#2b2438] text-xs">
               {loading ? (
                 Array.from({ length: 5 }).map((_, i) => (
                   <tr key={i} className="animate-pulse">
-                    <td colSpan={5} className="py-4 px-4">
+                    <td colSpan={6} className="py-4 px-4">
                       <div className="h-5 w-full rounded bg-[#f7f1ff] dark:bg-[#221d2d]" />
                     </td>
                   </tr>
                 ))
               ) : !data || data.transactions.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-12 px-4 text-center text-[#7c7483] dark:text-[#968e9e]">
+                  <td colSpan={6} className="py-12 px-4 text-center text-[#7c7483] dark:text-[#968e9e]">
                     Chưa có bút toán sổ cái nào phát sinh.
                   </td>
                 </tr>
@@ -218,12 +226,34 @@ export function TeacherTransactionsPanel() {
                       >
                         {formatVnd(tx.availableDelta, { showPlusSign: true })}
                       </td>
+                      <td className="py-3 px-3 text-right font-bold tabular-nums whitespace-nowrap text-[11px]">
+                        <div
+                          className={
+                            isPositiveVnd(tx.reservedDelta)
+                              ? 'text-[#7240b8] dark:text-[#c4a6ff]'
+                              : isNegativeVnd(tx.reservedDelta)
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-[#7c7483]'
+                          }
+                        >
+                          Res: {formatVnd(tx.reservedDelta, { showPlusSign: true })}
+                        </div>
+                        <div
+                          className={
+                            isPositiveVnd(tx.paidOutDelta)
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-[#7c7483]'
+                          }
+                        >
+                          Paid: {formatVnd(tx.paidOutDelta, { showPlusSign: true })}
+                        </div>
+                      </td>
                       <td className="py-3 px-4">
                         <p className="text-[#1c192c] dark:text-[#f4eeff] font-medium">
                           {tx.reason || 'Ghi nhận tự động bởi hệ thống hoa hồng'}
                         </p>
                         <p className="text-[11px] font-mono text-[#7c7483] dark:text-[#968e9e] mt-0.5">
-                          Earning: {tx.earningId}
+                          {tx.payoutId ? `Payout: ${tx.payoutId}` : `Earning: ${tx.earningId || '—'}`}
                         </p>
                       </td>
                     </tr>

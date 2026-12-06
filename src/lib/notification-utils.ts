@@ -97,6 +97,13 @@ export function getNotificationTypeMeta(type?: NotificationType): NotificationTy
         colorClass: 'text-yellow-600 dark:text-yellow-400',
         bgClass: 'bg-yellow-50 dark:bg-yellow-950/40',
       };
+    case 'STUDY_REMINDER':
+      return {
+        label: 'Nhắc nhở học tập',
+        icon: 'alarm',
+        colorClass: 'text-[#4F46E5] dark:text-[#a5b4fc]',
+        bgClass: 'bg-indigo-50 dark:bg-indigo-950/50',
+      };
     case 'SYSTEM':
     default:
       return {
@@ -112,15 +119,31 @@ export interface NotificationUrlOptions {
   isTeacher?: boolean;
 }
 
+function parseNotificationMetadata(
+  raw: NotificationMetadata | string | null | undefined
+): NotificationMetadata | null | undefined {
+  if (!raw) return raw as null | undefined;
+  if (typeof raw === 'object') return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as NotificationMetadata) : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 /**
  * Determine target frontend route based on notification metadata, type, and relatedId.
- * Prioritizes rich contextual metadata for LESSON, COMMENT, COMMENT_REPLY.
+ * Prioritizes rich contextual metadata for LESSON, COMMENT, COMMENT_REPLY, STUDY_REMINDER.
  * Returns safe fallbacks for historical notifications without metadata.
  */
 export function getNotificationTargetUrl(
   notificationOrType?: ApiNotification | NotificationType,
   legacyRelatedId?: string | null,
-  legacyMetadata?: NotificationMetadata | null,
+  legacyMetadata?: NotificationMetadata | string | null,
   options?: NotificationUrlOptions
 ): string | null {
   if (!notificationOrType) return null;
@@ -133,12 +156,14 @@ export function getNotificationTargetUrl(
   if (typeof notificationOrType === 'object') {
     type = notificationOrType.type;
     relatedId = notificationOrType.relatedId;
-    metadata = notificationOrType.metadata;
+    metadata = parseNotificationMetadata(
+      notificationOrType.metadata as NotificationMetadata | string | null | undefined
+    );
     message = notificationOrType.message || '';
   } else {
     type = notificationOrType;
     relatedId = legacyRelatedId;
-    metadata = legacyMetadata;
+    metadata = parseNotificationMetadata(legacyMetadata);
   }
 
   if (!type) return null;
@@ -249,6 +274,25 @@ export function getNotificationTargetUrl(
     case 'RATING': {
       const cleanRatedCourseId = relatedId?.trim();
       return cleanRatedCourseId ? `/courses/${encodeURIComponent(cleanRatedCourseId)}` : null;
+    }
+
+    case 'STUDY_REMINDER': {
+      const candidateUrls = [
+        typeof metadata?.targetUrl === 'string' ? metadata.targetUrl.trim() : '',
+        typeof metadata?.ctaUrl === 'string' ? metadata.ctaUrl.trim() : '',
+      ];
+      for (const candidate of candidateUrls) {
+        if (candidate.startsWith('/courses/') && !candidate.startsWith('//')) {
+          return candidate;
+        }
+      }
+      const courseSlug =
+        typeof metadata?.courseSlug === 'string' ? metadata.courseSlug.trim() : '';
+      if (courseSlug) {
+        return `/courses/${encodeURIComponent(courseSlug)}`;
+      }
+      // Study Reminder V2 strictly targets enrolled courses and NEVER falls back to /roadmap
+      return '/my-courses';
     }
 
     case 'SYSTEM':

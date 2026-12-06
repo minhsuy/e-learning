@@ -5,16 +5,28 @@ import Link from 'next/link';
 import { AppShell } from '@/components/layout/app-shell';
 import { mockDashboardData } from '@/data/mock-dashboard';
 import { useAuth } from '@/hooks/use-auth';
-import { getRankBadgeConfig, useGamificationOverview } from '@/hooks/use-gamification';
+import { getRankBadgeConfig } from '@/hooks/use-gamification';
+import { useGamification } from '@/contexts/gamification-context';
+import { StreakWeeklyCard } from '@/components/gamification/streak-weekly-card';
+import { getStreakStatusCopy } from '@/types/gamification';
 import { enrollmentService } from '@/services/enrollment.service';
 import { progressService } from '@/services/progress.service';
 import { PersonalizedRecommendationsSection } from '@/components/home/personalized-recommendations-section';
+import { LearningPathDashboardCard } from '@/components/home/learning-path-dashboard-card';
 import { ApiEnrollmentItem } from '@/types/enrollment';
 import { ApiCourseProgressData } from '@/types/progress';
 
 export default function HomePage() {
-  const { user } = useAuth();
-  const { xpSummary, streak, position, hasStudiedToday, progressPercent } = useGamificationOverview();
+  const { user, isLoading: isAuthLoading } = useAuth();
+  const {
+    xpSummary,
+    streak,
+    position,
+    hasStudiedToday,
+    progressPercent,
+    isLoading: isGamificationLoading,
+  } = useGamification();
+  const streakCopy = getStreakStatusCopy(streak);
 
   const [realEnrollments, setRealEnrollments] = useState<ApiEnrollmentItem[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, ApiCourseProgressData>>({});
@@ -161,9 +173,9 @@ export default function HomePage() {
                     </span>
                     <span className="text-xs font-semibold text-white">
                       {user
-                        ? hasStudiedToday
-                          ? `Tuyệt vời! Bạn đã duy trì chuỗi học ${streak?.currentStreak ?? 1} ngày hôm nay!`
-                          : `Chuỗi học hiện tại: ${streak?.currentStreak ?? 0} ngày • Vào học để giữ chuỗi!`
+                        ? isGamificationLoading && !streak
+                          ? 'Đang đồng bộ chuỗi học tập...'
+                          : streakCopy.heroPill
                         : 'Hệ sinh thái học tập trực tuyến chuẩn quốc tế'}
                     </span>
                   </div>
@@ -192,6 +204,24 @@ export default function HomePage() {
                 </div>
               </div>
             </div>
+
+            {/* 1.5. Urgent AT_RISK Streak Warning Banner (Authenticated Users Only) */}
+            {user && streakCopy.atRiskWarning && (
+              <div
+                role="status"
+                className="rounded-2xl bg-amber-50 dark:bg-amber-950/35 border border-amber-300/80 dark:border-amber-800/60 px-5 py-3.5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <p className="text-xs sm:text-sm font-semibold text-amber-900 dark:text-amber-200 leading-relaxed">
+                  {streakCopy.atRiskWarning}
+                </p>
+                <Link
+                  href={realEnrollments.length > 0 ? '/my-courses' : '/courses'}
+                  className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-2xs transition-colors shrink-0"
+                >
+                  Học ngay để giữ chuỗi
+                </Link>
+              </div>
+            )}
 
             {/* 2. Section: Tiếp tục học (Continue Learning) */}
             <div className="flex flex-col gap-4">
@@ -394,6 +424,9 @@ export default function HomePage() {
               )}
             </div>
 
+            {/* 2.5. Section: Lộ trình học AI cá nhân hóa (REC-13 Home Summary Card) */}
+            <LearningPathDashboardCard />
+
             {/* 3. Section: Khóa học đề xuất cho bạn (REC-10 Personalized Recommendations) */}
             <PersonalizedRecommendationsSection limit={8} columns={2} />
           </section>
@@ -466,22 +499,42 @@ export default function HomePage() {
 
               {/* 2. Learning Metrics 3-column Grid */}
               <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#f7f1ff] dark:border-[#282136]">
-                {/* Streak Metric */}
+                {/* Streak Metric (Never flashes mock 14 for authenticated users) */}
                 <div className="flex flex-col items-center justify-center p-2 rounded-lg bg-[#f7f1ff] dark:bg-[#16131e] text-center border border-transparent dark:border-[#282136]">
                   <span
                     className={`material-symbols-outlined text-[20px] ${
                       hasStudiedToday
-                        ? 'text-amber-500 animate-pulse'
-                        : 'text-[#7240b8] dark:text-[#a87ffb]'
+                        ? 'text-amber-500'
+                        : streak?.isAtRisk
+                        ? 'text-amber-600 animate-pulse'
+                        : 'text-[#4F46E5] dark:text-[#a5b4fc]'
                     }`}
                   >
                     local_fire_department
                   </span>
-                  <span className="text-base font-bold text-[#1c192c] dark:text-[#f4eeff] mt-0.5">
-                    {user && streak !== null ? streak.currentStreak : mockDashboardData.streakDays}
-                  </span>
+                  {user ? (
+                    isGamificationLoading && !streak ? (
+                      <div className="h-5 w-8 rounded bg-[#ebe5ff] dark:bg-[#2b2438] animate-pulse mt-1" />
+                    ) : (
+                      <span className="text-base font-bold text-[#1c192c] dark:text-[#f4eeff] mt-0.5 tabular-nums">
+                        {streak?.currentStreak ?? 0}
+                      </span>
+                    )
+                  ) : isAuthLoading ? (
+                    <div className="h-5 w-8 rounded bg-[#ebe5ff] dark:bg-[#2b2438] animate-pulse mt-1" />
+                  ) : (
+                    <span className="text-base font-bold text-[#1c192c] dark:text-[#f4eeff] mt-0.5 tabular-nums">
+                      {mockDashboardData.streakDays}
+                    </span>
+                  )}
                   <span className="text-[10px] text-[#635a72] dark:text-[#b4a9c7]">
-                    {hasStudiedToday ? 'Đã học ✓' : 'Ngày Streak'}
+                    {user
+                      ? hasStudiedToday
+                        ? 'Đã học ✓'
+                        : streak?.isAtRisk
+                        ? 'Sắp hết hạn'
+                        : 'Ngày Streak'
+                      : 'Ngày Streak'}
                   </span>
                 </div>
 
@@ -519,50 +572,34 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* 3. Weekly Activity & Streak Tracker Calendar */}
-            <div className="bg-white dark:bg-[#1d1926] rounded-xl p-5 shadow-xs flex flex-col gap-3 border border-[#f1ebff] dark:border-[#2f2742]">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-bold text-[#1c192c] dark:text-[#f4eeff] flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#7240b8] dark:text-[#a87ffb] text-[20px]">
-                    calendar_month
-                  </span>
-                  Chuỗi chuyên cần
-                </span>
-                <span
-                  className={`text-xs font-bold ${
-                    hasStudiedToday
-                      ? 'text-[#00855b] dark:text-[#4edea3]'
-                      : 'text-amber-600 dark:text-amber-400'
-                  }`}
-                >
-                  {hasStudiedToday ? 'Đã học hôm nay ✓' : 'Hôm nay chưa học'}
-                </span>
-              </div>
-
-              {/* Mon to Sun visual indicators */}
-              <div className="grid grid-cols-7 gap-1.5 text-center pt-1">
-                {mockDashboardData.weeklyActivity.map((day) => (
-                  <div key={day.day} className="flex flex-col items-center gap-1.5">
-                    <span
-                      className={`text-[11px] font-semibold ${
-                        day.day === 'T7' ? 'text-[#7240b8] dark:text-[#a87ffb] font-bold' : 'text-[#635a72] dark:text-[#b4a9c7]'
-                      }`}
-                    >
-                      {day.day}
+            {/* 3. Real Weekly Activity & Streak Tracker Calendar (T2..CN) */}
+            {user || isAuthLoading ? (
+              <StreakWeeklyCard
+                streak={streak}
+                isLoading={isAuthLoading || isGamificationLoading}
+                ctaHref={realEnrollments.length > 0 ? '/my-courses' : '/courses'}
+              />
+            ) : (
+              <div className="bg-white dark:bg-[#1d1926] rounded-xl p-5 shadow-xs flex flex-col gap-3 border border-[#f1ebff] dark:border-[#2f2742]">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-[#1c192c] dark:text-[#f4eeff] flex items-center gap-2">
+                    <span className="material-symbols-outlined text-[#4F46E5] dark:text-[#a5b4fc] text-[20px]">
+                      calendar_month
                     </span>
-                    {day.isCompleted ? (
-                      <div className="w-8 h-8 rounded-lg bg-[#7240b8] text-white flex items-center justify-center shadow-xs">
-                        <span className="material-symbols-outlined text-[16px]">check</span>
-                      </div>
-                    ) : (
-                      <div className="w-8 h-8 rounded-lg bg-[#ebe5ff] dark:bg-[#282136] text-[#7c7483] dark:text-[#b4a9c7] flex items-center justify-center font-bold text-xs">
-                        --
-                      </div>
-                    )}
-                  </div>
-                ))}
+                    Chuỗi chuyên cần
+                  </span>
+                  <Link
+                    href="/login"
+                    className="text-xs font-bold text-[#4F46E5] dark:text-[#a5b4fc] hover:underline"
+                  >
+                    Đăng nhập để lưu
+                  </Link>
+                </div>
+                <p className="text-xs text-[#635a72] dark:text-[#b4a9c7]">
+                  Theo dõi chuỗi học tập T2–CN và mở khóa cột mốc 3, 7, 14, 30, 60, 100 ngày khi đăng nhập TMdemy.
+                </p>
               </div>
-            </div>
+            )}
 
             {/* 4. Thời gian học trong tuần (Weekly Watch Time Chart) */}
             <div className="bg-white dark:bg-[#1d1926] rounded-xl p-5 shadow-xs flex flex-col gap-3 border border-[#f1ebff] dark:border-[#2f2742]">

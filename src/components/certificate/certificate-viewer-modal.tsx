@@ -6,10 +6,14 @@ import { ApiCertificate } from '@/types/certificate';
 import {
   downloadCertificateFile,
   downloadRichCertificatePdf,
-  getDirectPdfViewerUrl,
+  getCodeCertificatePdfUrl,
   formatCertificateStudentName,
   printCertificateDocument,
 } from '@/lib/certificate-url';
+import {
+  formatCertificateIssuedDate,
+  getCanonicalCertificateVerifyPath,
+} from '@/lib/certificate-verification';
 
 interface CertificateViewerModalProps {
   isOpen: boolean;
@@ -30,6 +34,7 @@ export const CertificateViewerModal: React.FC<CertificateViewerModalProps> = ({
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [hasPdfError, setHasPdfError] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   if (!isOpen || !certificate) return null;
 
@@ -38,10 +43,23 @@ export const CertificateViewerModal: React.FC<CertificateViewerModalProps> = ({
     certUrl && (certUrl.startsWith('http://') || certUrl.startsWith('https://'))
   );
   const certCode = certificate.code || certificate.id;
+  const verifyPath = getCanonicalCertificateVerifyPath(certCode);
   const cleanStudentName = formatCertificateStudentName(studentName);
-  const formattedDate = certificate.createdAt
-    ? new Date(certificate.createdAt).toLocaleDateString('vi-VN')
-    : new Date().toLocaleDateString('vi-VN');
+  const formattedDate = formatCertificateIssuedDate(
+    certificate.issuedAt || certificate.createdAt
+  );
+
+  const handleCopyVerifyLink = async () => {
+    if (typeof window === 'undefined') return;
+    const shareUrl = `${window.location.origin}${verifyPath}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      // Ignore clipboard failures in restricted environments
+    }
+  };
 
   const handlePrint = () => {
     printCertificateDocument({
@@ -53,7 +71,7 @@ export const CertificateViewerModal: React.FC<CertificateViewerModalProps> = ({
     });
   };
 
-  const directPdfViewerUrl = getDirectPdfViewerUrl(certUrl, certCode);
+  const directPdfViewerUrl = getCodeCertificatePdfUrl(certCode, true);
 
   const handleDownload = async () => {
     try {
@@ -116,7 +134,7 @@ export const CertificateViewerModal: React.FC<CertificateViewerModalProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             <Link
-              href={`/certificates/verify/${encodeURIComponent(certCode)}`}
+              href={verifyPath}
               target="_blank"
               title="Mở trang tra cứu xác thực công khai"
               className="px-3 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/40 hover:bg-emerald-100 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1.5 transition-all"
@@ -124,6 +142,18 @@ export const CertificateViewerModal: React.FC<CertificateViewerModalProps> = ({
               <span className="material-symbols-outlined text-[17px]">verified_user</span>
               <span className="hidden lg:inline">Xác thực</span>
             </Link>
+
+            <button
+              type="button"
+              onClick={handleCopyVerifyLink}
+              title="Sao chép đường dẫn xác thực công khai (/verify/...)"
+              className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2f2742] hover:bg-zinc-100 dark:hover:bg-[#282136] text-zinc-700 dark:text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[17px]">
+                {copiedLink ? 'check' : 'content_copy'}
+              </span>
+              <span className="hidden xl:inline">{copiedLink ? 'Đã sao chép' : 'Sao chép link'}</span>
+            </button>
 
             <button
               type="button"

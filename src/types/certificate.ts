@@ -7,9 +7,14 @@ export interface ApiCertificateCourse {
   id: string;
   title: string;
   slug: string;
+  image?: string;
   thumbnail?: string;
   author?: {
-    name: string;
+    id?: string;
+    name?: string;
+    username?: string;
+    displayName?: string;
+    avatar?: string;
   };
 }
 
@@ -21,6 +26,7 @@ export interface ApiCertificate {
   courseId: string;
   certificateUrl: string;
   grade: number;
+  issuedAt?: string;
   createdAt: string;
   updatedAt: string;
   course?: ApiCertificateCourse;
@@ -48,22 +54,41 @@ export interface GetCertificateByCourseResponse {
   data: ApiCertificate;
 }
 
+export type CertificateVerificationStatus = 'VERIFIED' | 'INVALID' | 'REVOKED';
+
 export interface ApiCertificatePublicVerification {
+  isValid: boolean;
+  status: CertificateVerificationStatus;
   code: string;
-  certificateUrl: string;
   grade: number;
-  issueDate: string;
+  issuedAt: string;
+  issueDate?: string;
+  certificateUrl: string;
+  verifyUrl?: string;
   student: {
-    name: string;
+    displayName: string;
+    username?: string;
+    name?: string;
     avatar?: string;
+    portfolioSlug?: string | null;
   };
   course: {
     title: string;
     slug: string;
+    image?: string;
     thumbnail?: string;
+    level?: string;
+    categoryName?: string | null;
+    techniques?: string[];
     author?: {
-      name: string;
+      name?: string;
+      displayName?: string;
+      username?: string;
     };
+  };
+  instructor: {
+    displayName: string;
+    username?: string;
   };
 }
 

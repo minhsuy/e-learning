@@ -225,7 +225,7 @@ function TeacherDashboardContent() {
       {/* ================= 3. MAIN DASHBOARD CANVAS (7 COLS / 5 COLS) ================= */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
         {/* Left Column (7 cols): Revenue Chart & Course Summary */}
-        <div className="lg:col-span-7 space-y-6 sm:space-y-8">
+        <div className="lg:col-span-7 min-w-0 space-y-6 sm:space-y-8">
           <TeacherRevenueChart
             data={revenueData}
             isLoading={isLoading || isLoadingRevenue}
@@ -240,7 +240,7 @@ function TeacherDashboardContent() {
         </div>
 
         {/* Right Column (5 cols): Recent Enrollments & Learning Progress */}
-        <div className="lg:col-span-5 space-y-6 sm:space-y-8">
+        <div className="lg:col-span-5 min-w-0 space-y-6 sm:space-y-8">
           <TeacherRecentEnrollments
             students={recentStudents}
             isLoading={isLoading}

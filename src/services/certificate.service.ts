@@ -1,4 +1,5 @@
 import { apiClient } from '@/lib/api/client';
+import { normalizeCertificateVerification } from '@/lib/certificate-verification';
 import {
   ApiCertificate,
   CreateCertificatePayload,
@@ -21,7 +22,8 @@ const STORAGE_KEY_PREFIX = 'tmdemy_issued_certificates';
  * - POST /api/certificates           : Yêu cầu cấp chứng chỉ (Bearer JWT required)
  * - GET  /api/certificates/my        : Lấy danh sách chứng chỉ của học viên hiện tại (Bearer JWT required)
  * - GET  /api/certificates/course/:courseId : Lấy chứng chỉ theo khóa học (Bearer JWT required)
- * - GET  /api/certificates/verify/:code : Xác thực công khai mã chứng chỉ (Public, No JWT)
+ * - GET  /api/public/certificates/:code/verify : Xác thực công khai mã chứng chỉ (Canonical, Public, No JWT)
+ * - GET  /api/certificates/verify/:code : Alias xác thực công khai tương thích ngược (Public, No JWT)
  */
 export const certificateService = {
   /**
@@ -79,7 +81,7 @@ export const certificateService = {
 
   /**
    * 4. Public Certificate Verification Endpoint
-   * GET /api/certificates/verify/:code
+   * GET /api/public/certificates/:code/verify
    * Không yêu cầu JWT token (Public).
    */
   async verifyCertificate(
@@ -87,12 +89,20 @@ export const certificateService = {
     options?: { signal?: AbortSignal }
   ): Promise<VerifyCertificateResponse> {
     const response = await apiClient.get<VerifyCertificateResponse>(
-      `/api/certificates/verify/${encodeURIComponent(code)}`,
+      `/api/public/certificates/${encodeURIComponent(code)}/verify`,
       {
         signal: options?.signal,
         skipAuth: true,
       }
     );
+
+    if (response?.data) {
+      return {
+        ...response,
+        data: normalizeCertificateVerification(response.data),
+      };
+    }
+
     return response;
   },
 

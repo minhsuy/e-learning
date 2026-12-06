@@ -7,7 +7,8 @@ import { Menu, LogOut, User as UserIcon, BookOpen, Award, Settings as SettingsIc
 import { ThemeToggle } from '@/components/common/theme-toggle';
 import { NotificationPopover } from '@/components/notification/notification-popover';
 import { useAuth } from '@/hooks/use-auth';
-import { useGamificationOverview } from '@/hooks/use-gamification';
+import { useGamification } from '@/contexts/gamification-context';
+import { StreakHeaderBadge } from '@/components/gamification/streak-weekly-card';
 import { toast } from '@/lib/toast';
 
 interface HeaderProps {
@@ -35,7 +36,7 @@ function formatRole(role?: string): string {
 export function DashboardHeader({ onToggleSidebar }: HeaderProps) {
   const router = useRouter();
   const { user, status, isAuthenticated, logout } = useAuth();
-  const { xpSummary, streak, hasStudiedToday } = useGamificationOverview();
+  const { xpSummary, streak, isLoading: isGamificationLoading } = useGamification();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -110,34 +111,9 @@ export function DashboardHeader({ onToggleSidebar }: HeaderProps) {
 
       {/* Right User & Utility Items */}
       <div className="flex items-center gap-2 md:gap-3 shrink-0">
-        {/* Streak Badge (Only for Authenticated Users) */}
+        {/* Streak Badge (Only for Authenticated Users, shared via GamificationContext) */}
         {isAuthenticated && (
-          <Link
-            href="/leaderboard"
-            title={
-              hasStudiedToday
-                ? 'Hôm nay bạn đã duy trì chuỗi học!'
-                : 'Hôm nay chưa học. Vào học để giữ chuỗi ngày học liên tục!'
-            }
-            className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all border ${
-              hasStudiedToday
-                ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700 shadow-2xs hover:scale-105'
-                : 'bg-[#e7dbf7] dark:bg-[#2b2438] text-[#675f76] dark:text-[#cdc3d4] border-transparent hover:border-[#7240b8]'
-            }`}
-          >
-            <span
-              className={`material-symbols-outlined text-[20px] ${
-                hasStudiedToday
-                  ? 'text-amber-500 animate-pulse'
-                  : 'text-[#7240b8] dark:text-[#a87ffb]'
-              }`}
-            >
-              local_fire_department
-            </span>
-            <span className="text-xs font-semibold">
-              {streak?.currentStreak ?? 0} ngày Streak
-            </span>
-          </Link>
+          <StreakHeaderBadge streak={streak} isLoading={isGamificationLoading} />
         )}
 
         {/* Global Theme Toggle */}

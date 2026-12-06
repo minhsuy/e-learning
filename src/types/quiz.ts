@@ -1,3 +1,5 @@
+import { StreakActivityUpdatePayload } from './gamification';
+
 /**
  * TMDEMY — Quiz & Question API Contract Types (api/QUIZ_API.md, api/QUESTION_API.md, api/QUIZ_SUBMISSION_API.md)
  */
@@ -147,6 +149,7 @@ export interface SubmitQuizResponse {
     passed: boolean;
     passingGrade: number;
     createdAt: string;
+    streak?: StreakActivityUpdatePayload | null;
   };
 }
 

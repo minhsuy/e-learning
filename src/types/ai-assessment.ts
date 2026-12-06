@@ -198,7 +198,11 @@ export interface CodingExerciseRevision {
 export interface CodingExercise {
   id: string;
   _id?: string;
-  lessonId: string;
+  lessonId?: string | null;
+  lesson?: {
+    id: string;
+    title?: string;
+  } | null;
   courseId?: string;
   title: string;
   slug: string;

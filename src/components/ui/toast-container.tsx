@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { ToastItem, ToastType, subscribeToasts, toast } from '@/lib/toast';
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
 
@@ -45,10 +46,21 @@ const TYPE_CONFIG: Record<
 };
 
 function ToastMessageItem({ item }: { item: ToastItem }) {
+  const router = useRouter();
   const [progress, setProgress] = useState(100);
   const config = TYPE_CONFIG[item.type];
   const IconComponent = config.icon;
   const duration = item.duration ?? 3500;
+  const isClickable = Boolean(item.href || item.onClick);
+
+  const handleToastActivate = () => {
+    if (!isClickable) return;
+    item.onClick?.();
+    toast.dismiss(item.id);
+    if (item.href && item.href.startsWith('/') && !item.href.startsWith('//')) {
+      router.push(item.href);
+    }
+  };
 
   useEffect(() => {
     if (duration <= 0) return;
@@ -71,7 +83,10 @@ function ToastMessageItem({ item }: { item: ToastItem }) {
     <div
       role="alert"
       aria-live="assertive"
-      className={`pointer-events-auto relative w-full overflow-hidden rounded-xl bg-white dark:bg-[#1d1926] shadow-[0_12px_28px_rgba(0,0,0,0.12),0_4px_10px_rgba(0,0,0,0.06)] border border-[#f1ebff] dark:border-[#352e43] border-l-4 ${config.accentColor} p-3.5 sm:p-4 transition-all animate-in slide-in-from-top-3 sm:slide-in-from-right-3 fade-in duration-200`}
+      onClick={isClickable ? handleToastActivate : undefined}
+      className={`pointer-events-auto relative w-full overflow-hidden rounded-xl bg-white dark:bg-[#1d1926] shadow-[0_12px_28px_rgba(0,0,0,0.12),0_4px_10px_rgba(0,0,0,0.06)] border border-[#f1ebff] dark:border-[#352e43] border-l-4 ${config.accentColor} p-3.5 sm:p-4 transition-all animate-in slide-in-from-top-3 sm:slide-in-from-right-3 fade-in duration-200 ${
+        isClickable ? 'cursor-pointer hover:bg-[#faf8ff] dark:hover:bg-[#231d32]' : ''
+      }`}
     >
       <div className="flex items-start gap-3">
         <div className={`shrink-0 mt-0.5 ${config.iconColor}`}>
@@ -87,10 +102,19 @@ function ToastMessageItem({ item }: { item: ToastItem }) {
           <p className="text-xs sm:text-[13px] text-[#4b4452] dark:text-[#cdc3d4] mt-0.5 leading-relaxed break-words">
             {item.message}
           </p>
+          {item.href && (
+            <span className="inline-block mt-1.5 text-[11px] font-bold text-[#4F46E5] dark:text-[#a5b4fc]">
+              {item.actionLabel || 'Mở ngay →'}
+            </span>
+          )}
         </div>
 
         <button
-          onClick={() => toast.dismiss(item.id)}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            toast.dismiss(item.id);
+          }}
           aria-label="Đóng thông báo"
           className="shrink-0 p-1 rounded-md text-[#7c7483] dark:text-[#968e9e] hover:text-[#1c192c] dark:hover:text-[#f4eeff] hover:bg-[#f7f1ff] dark:hover:bg-[#2b2438] transition-colors cursor-pointer"
         >

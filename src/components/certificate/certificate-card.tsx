@@ -1,11 +1,15 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { ApiCertificate, CertificateEligibilityResult } from '@/types/certificate';
 import { ApiEnrollmentItem } from '@/types/enrollment';
-import { downloadCertificateFile, downloadRichCertificatePdf } from '@/lib/certificate-url';
+import { downloadRichCertificatePdf } from '@/lib/certificate-url';
+import {
+  formatCertificateIssuedDate,
+  getCanonicalCertificateVerifyPath,
+} from '@/lib/certificate-verification';
 
 interface CertificateCardProps {
   certificate?: ApiCertificate | null;
@@ -27,6 +31,7 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({
   onViewCertificate,
   onCheckEligibility,
 }) => {
+  const [copiedLink, setCopiedLink] = useState(false);
   const isIssued = Boolean(certificate);
   const isEligible = !isIssued && eligibility?.isEligible;
   const progressPercent = eligibility?.criteria.progress.currentPercent ?? 0;
@@ -39,6 +44,7 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({
   const courseSlug =
     certificate?.course?.slug || enrollment?.course?.slug || '';
   const courseImage =
+    certificate?.course?.image ||
     certificate?.course?.thumbnail ||
     enrollment?.course?.image ||
     DEFAULT_IMAGE;
@@ -50,6 +56,23 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({
     '';
 
   const certCode = certificate?.code || certificate?.id || '';
+  const verifyPath = certCode ? getCanonicalCertificateVerifyPath(certCode) : '/verify';
+  const issuedDateText = formatCertificateIssuedDate(
+    certificate?.issuedAt || certificate?.createdAt
+  );
+
+  const handleCopyVerifyLink = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!certCode || typeof window === 'undefined') return;
+    const shareUrl = `${window.location.origin}${verifyPath}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      // Ignore clipboard failures in restricted environments
+    }
+  };
 
   const handleDownload = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -59,9 +82,7 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({
       studentName: studentName || 'Học viên TMdemy',
       courseTitle,
       grade: certificate.grade,
-      issuedDate: certificate.createdAt
-        ? new Date(certificate.createdAt).toLocaleDateString('vi-VN')
-        : new Date().toLocaleDateString('vi-VN'),
+      issuedDate: issuedDateText,
     });
   };
 
@@ -177,7 +198,7 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-zinc-500 dark:text-zinc-400">Ngày cấp:</span>
                 <span className="font-medium text-zinc-700 dark:text-zinc-300">
-                  {certificate.createdAt ? new Date(certificate.createdAt).toLocaleDateString('vi-VN') : 'Đã cấp'}
+                  {issuedDateText}
                 </span>
               </div>
             </div>
@@ -205,23 +226,34 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({
 
               <div className="grid grid-cols-2 gap-2">
                 <Link
-                  href={`/certificates/verify/${encodeURIComponent(certCode)}`}
+                  href={verifyPath}
                   className="w-full py-2 px-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold transition-all flex items-center justify-center gap-1"
                 >
                   <span className="material-symbols-outlined text-[15px]">verified_user</span>
                   <span>Trang xác thực</span>
                 </Link>
 
-                {courseSlug && (
-                  <Link
-                    href={`/learn/${encodeURIComponent(courseSlug)}`}
-                    className="w-full py-2 px-2.5 rounded-xl border border-zinc-200 dark:border-[#2f2742] hover:bg-zinc-50 dark:hover:bg-[#282136] text-zinc-600 dark:text-zinc-300 text-[11px] font-semibold transition-all flex items-center justify-center gap-1"
-                  >
-                    <span className="material-symbols-outlined text-[15px]">replay</span>
-                    <span>Ôn tập</span>
-                  </Link>
-                )}
+                <button
+                  type="button"
+                  onClick={handleCopyVerifyLink}
+                  className="w-full py-2 px-2.5 rounded-xl border border-zinc-200 dark:border-[#2f2742] hover:bg-zinc-50 dark:hover:bg-[#282136] text-zinc-600 dark:text-zinc-300 text-[11px] font-semibold transition-all flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px]">
+                    {copiedLink ? 'check' : 'content_copy'}
+                  </span>
+                  <span>{copiedLink ? 'Đã sao chép' : 'Sao chép link'}</span>
+                </button>
               </div>
+
+              {courseSlug && (
+                <Link
+                  href={`/learn/${encodeURIComponent(courseSlug)}`}
+                  className="w-full py-2 px-2.5 rounded-xl border border-zinc-200 dark:border-[#2f2742] hover:bg-zinc-50 dark:hover:bg-[#282136] text-zinc-600 dark:text-zinc-300 text-[11px] font-semibold transition-all flex items-center justify-center gap-1"
+                >
+                  <span className="material-symbols-outlined text-[15px]">replay</span>
+                  <span>Ôn tập khóa học</span>
+                </Link>
+              )}
             </div>
           </>
         ) : isEligible ? (

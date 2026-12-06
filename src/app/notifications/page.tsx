@@ -34,6 +34,7 @@ const TYPE_FILTER_OPTIONS: TypeFilterOption[] = [
   { label: 'Đơn hàng', value: 'ORDER' },
   { label: 'Thảo luận', value: 'COMMENT' },
   { label: 'Tin nhắn', value: 'MESSAGE' },
+  { label: 'Nhắc nhở học tập', value: 'STUDY_REMINDER' },
   { label: 'Hệ thống', value: 'SYSTEM' },
 ];
 

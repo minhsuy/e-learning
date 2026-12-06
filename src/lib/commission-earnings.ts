@@ -226,6 +226,33 @@ const COMMISSION_ERROR_MESSAGES: Record<string, string> = {
     'Hệ thống phát hiện bất nhất bảo toàn sổ cái. Vui lòng chạy công cụ Đối soát tài chính để kiểm tra.',
   NEGATIVE_WALLET_BALANCE:
     'Hệ thống phát hiện số dư ví bất thường. Vui lòng liên hệ kỹ thuật và chạy đối soát.',
+  // STEP 10.2 Teacher & Admin Payout Error Codes
+  PAYOUT_AMOUNT_BELOW_MINIMUM:
+    'Số tiền yêu cầu rút thấp hơn mức rút tối thiểu cho phép của hệ thống.',
+  PAYOUT_AMOUNT_EXCEEDS_MAXIMUM:
+    'Số tiền yêu cầu rút vượt quá hạn mức tối đa cho phép trong một lần rút.',
+  INSUFFICIENT_AVAILABLE_BALANCE:
+    'Số dư khả dụng hiện tại không đủ để thực hiện yêu cầu rút tiền này. Vui lòng làm mới số dư ví.',
+  PAYOUT_CANNOT_BE_CANCELED:
+    'Yêu cầu rút tiền không thể hủy ở trạng thái hiện tại (chỉ hủy được khi đang chờ duyệt REQUESTED).',
+  PAYOUT_CANNOT_BE_APPROVED:
+    'Không thể duyệt yêu cầu rút tiền ở trạng thái hiện tại (chỉ duyệt được khi đang REQUESTED).',
+  PAYOUT_CANNOT_BE_REJECTED:
+    'Không thể từ chối yêu cầu rút tiền đã kết thúc (PAID / REJECTED / CANCELED).',
+  PAYOUT_CANNOT_BE_MARKED_PAID:
+    'Không thể xác nhận đã chi trả cho yêu cầu rút tiền ở trạng thái hiện tại.',
+  DUPLICATE_PAYMENT_REFERENCE:
+    'Mã giao dịch ngân hàng (paymentReference) này đã được sử dụng cho một lệnh chi trả khác. Vui lòng kiểm tra lại.',
+  PAYMENT_REFERENCE_REQUIRED:
+    'Vui lòng nhập mã giao dịch chuyển khoản ngân hàng (paymentReference) trước khi xác nhận đã chi trả.',
+  TEACHER_PAYOUT_FORBIDDEN:
+    'Yêu cầu tài khoản Giảng viên đang hoạt động (ACTIVE) để thực hiện rút tiền và xem lịch sử rút tiền.',
+  ADMIN_PAYOUT_FORBIDDEN:
+    'Yêu cầu tài khoản Quản trị viên đang hoạt động (ACTIVE) để quản lý và giải ngân lệnh rút tiền.',
+  PAYOUT_ACCESS_FORBIDDEN:
+    'Bạn không có quyền xem hoặc thao tác trên yêu cầu rút tiền này.',
+  PAYOUT_NOT_FOUND:
+    'Không tìm thấy yêu cầu rút tiền tương ứng trong hệ thống.',
 };
 
 export function extractCommissionApiError(
@@ -339,6 +366,24 @@ export function getLedgerEntryTypeLabel(entryType: string): { label: string; bad
     case 'earning_released':
       return {
         label: 'Mở khóa khả dụng',
+        badgeClass:
+          'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/50',
+      };
+    case 'payout_requested':
+      return {
+        label: 'Tạm giữ rút tiền',
+        badgeClass:
+          'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/50',
+      };
+    case 'payout_released':
+      return {
+        label: 'Hoàn trả ví (Hủy/Từ chối)',
+        badgeClass:
+          'bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/50',
+      };
+    case 'payout_paid':
+      return {
+        label: 'Đã chi trả ngân hàng',
         badgeClass:
           'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/50',
       };

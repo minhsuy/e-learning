@@ -9,11 +9,17 @@ export interface ToastItem {
   message: string;
   duration?: number;
   createdAt: number;
+  href?: string;
+  actionLabel?: string;
+  onClick?: () => void;
 }
 
 export interface ToastOptions {
   title?: string;
   duration?: number;
+  href?: string;
+  actionLabel?: string;
+  onClick?: () => void;
 }
 
 type ToastListener = (toasts: ToastItem[]) => void;
@@ -58,6 +64,9 @@ class ToastManager {
       message: trimmedMsg,
       duration,
       createdAt: now,
+      href: options?.href,
+      actionLabel: options?.actionLabel,
+      onClick: options?.onClick,
     };
 
     // Keep max 5 toasts on screen

@@ -47,16 +47,34 @@ export function getGoogleDocsPdfViewerUrl(pdfUrl: string): string {
  * Bypasses Cloudinary 401 ACL blocks by signing requests server-side.
  */
 export function getDirectDownloadUrl(certUrl: string, certCode?: string): string {
-  if (!certUrl) return '';
-  return `/api/certificates/download?url=${encodeURIComponent(certUrl)}&code=${encodeURIComponent(certCode || 'TMdemy')}`;
+  if (!certUrl && !certCode) return '';
+  const params = new URLSearchParams();
+  if (certUrl) params.set('url', certUrl);
+  if (certCode) params.set('code', certCode);
+  return `/api/certificates/download?${params.toString()}`;
 }
 
 /**
  * Returns the secure local API endpoint to view the certificate PDF inline in the browser.
  */
 export function getDirectPdfViewerUrl(certUrl: string, certCode?: string): string {
-  if (!certUrl) return '';
-  return `/api/certificates/download?url=${encodeURIComponent(certUrl)}&code=${encodeURIComponent(certCode || 'TMdemy')}&inline=true`;
+  if (!certUrl && !certCode) return '';
+  const params = new URLSearchParams();
+  if (certUrl) params.set('url', certUrl);
+  if (certCode) params.set('code', certCode);
+  params.set('inline', 'true');
+  return `/api/certificates/download?${params.toString()}`;
+}
+
+/**
+ * Returns a code-only secure local API endpoint for certificate PDF download/viewing
+ * so public pages never need to pass raw external storage URLs in query parameters.
+ */
+export function getCodeCertificatePdfUrl(certCode: string, inline = false): string {
+  if (!certCode) return '';
+  const params = new URLSearchParams({ code: certCode });
+  if (inline) params.set('inline', 'true');
+  return `/api/certificates/download?${params.toString()}`;
 }
 
 /**

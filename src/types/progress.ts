@@ -1,3 +1,5 @@
+import { StreakActivityUpdatePayload } from './gamification';
+
 /**
  * TMDEMY — Progress Tracking API Contract Types (api/PROGRESS_API.md)
  */
@@ -33,5 +35,6 @@ export interface CompleteLessonResponse {
   message?: string;
   data: {
     progress: number;
+    streak?: StreakActivityUpdatePayload | null;
   };
 }

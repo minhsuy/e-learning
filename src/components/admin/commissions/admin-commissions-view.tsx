@@ -8,14 +8,17 @@ import {
   ShieldCheck,
   Power,
   Scale,
+  Banknote,
   ExternalLink,
 } from 'lucide-react';
 import { AdminEarningsExplorer } from './admin-earnings-explorer';
 import { AdminPolicyPanel } from './admin-policy-panel';
 import { AdminActivationPanel } from './admin-activation-panel';
 import { AdminReconciliationPanel } from './admin-reconciliation-panel';
+import { AdminPayoutsPanel } from './admin-payouts-panel';
+import { AdminTelegramLinkingCard } from './admin-telegram-linking-card';
 
-type AdminCommissionTab = 'explorer' | 'policies' | 'activation' | 'reconciliation';
+type AdminCommissionTab = 'explorer' | 'payouts' | 'policies' | 'activation' | 'reconciliation';
 
 export function AdminCommissionsView() {
   const [activeTab, setActiveTab] = useState<AdminCommissionTab>('explorer');
@@ -30,10 +33,10 @@ export function AdminCommissionsView() {
           </div>
           <div>
             <h1 className="text-xl sm:text-2xl font-extrabold text-[#1c192c] dark:text-[#f4eeff] tracking-tight">
-              Quản lý Hoa hồng & Đối soát Tài chính
+              Quản lý Hoa hồng, Giải ngân & Đối soát
             </h1>
             <p className="text-xs sm:text-sm text-[#635a72] dark:text-[#a9a0b2] mt-0.5">
-              Cấu hình chính sách chia sẻ hoa hồng, kích hoạt hệ thống, theo dõi công nợ ví giảng viên và đối soát toàn vẹn sổ cái.
+              Cấu hình chính sách chia sẻ hoa hồng, phê duyệt & giải ngân lệnh rút tiền giảng viên và đối soát toàn vẹn sổ cái.
             </p>
           </div>
         </div>
@@ -47,10 +50,14 @@ export function AdminCommissionsView() {
         </Link>
       </div>
 
+      {/* Admin Telegram Payout Alert Linking Banner */}
+      <AdminTelegramLinkingCard />
+
       {/* Tabs */}
       <div className="border-b border-[#f1ebff] dark:border-[#2b2438] flex items-center gap-1 overflow-x-auto">
         {[
           { id: 'explorer' as const, label: 'Tổng quan & Thu nhập', icon: BarChart3 },
+          { id: 'payouts' as const, label: 'Quản lý Rút tiền', icon: Banknote },
           { id: 'policies' as const, label: 'Chính sách hoa hồng', icon: ShieldCheck },
           { id: 'activation' as const, label: 'Kích hoạt tính năng', icon: Power },
           { id: 'reconciliation' as const, label: 'Đối soát tài chính', icon: Scale },
@@ -76,6 +83,7 @@ export function AdminCommissionsView() {
       </div>
 
       {activeTab === 'explorer' && <AdminEarningsExplorer />}
+      {activeTab === 'payouts' && <AdminPayoutsPanel />}
       {activeTab === 'policies' && <AdminPolicyPanel />}
       {activeTab === 'activation' && <AdminActivationPanel />}
       {activeTab === 'reconciliation' && <AdminReconciliationPanel />}

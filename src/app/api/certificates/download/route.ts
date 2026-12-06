@@ -1,56 +1,124 @@
 import { NextRequest, NextResponse } from 'next/server';
-import crypto from 'crypto';
+import {
+  buildSignedCloudinaryDownloadUrl,
+  isValidCertificateCodeParam,
+  resolveConfiguredCloudName,
+  validateCertificateDownloadUrl,
+} from '@/lib/certificate-download-security';
 
 /**
- * TMDEMY — Secure Certificate PDF Proxy & Download Route
+ * TMDEMY — Secure Certificate PDF Proxy & Download Route (PORTFOLIO-01 / PRT-02)
  *
- * Solves Cloudinary 401 ACL/deny restrictions by securely signing private download
- * requests server-side, streaming the genuine 100% binary PDF directly to the student's device.
+ * Security hardening:
+ * - Zero hardcoded Cloudinary credentials (reads strictly from process.env).
+ * - Strict Cloudinary URL allowlist (HTTPS, res.cloudinary.com, configured cloudName + /certificates/*.pdf).
+ * - Optional `?code=<certCode>` lookup via backend `/api/public/certificates/:code/verify`
+ *   so clients do not need to supply raw external URLs.
+ * - Upstream fetches disable redirects (`redirect: 'error'`) to block redirect-based SSRF.
  */
+
+const BACKEND_API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3002').replace(/\/+$/, '');
+
+async function resolveCertificateUrlByCode(
+  code: string
+): Promise<{ ok: true; url: string } | { ok: false; status: number; error: string }> {
+  const verifyEndpoint = `${BACKEND_API_BASE}/api/public/certificates/${encodeURIComponent(code)}/verify`;
+
+  try {
+    const res = await fetch(verifyEndpoint, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+
+    if (res.status === 404) {
+      return { ok: false, status: 404, error: 'Certificate not found for the supplied code' };
+    }
+    if (res.status === 429) {
+      return { ok: false, status: 429, error: 'Too many certificate lookup requests. Please try again shortly.' };
+    }
+    if (!res.ok) {
+      return { ok: false, status: 502, error: 'Failed to resolve certificate from verification service' };
+    }
+
+    const body = (await res.json()) as {
+      success?: boolean;
+      data?: { certificateUrl?: unknown };
+    };
+    const resolvedUrl = typeof body?.data?.certificateUrl === 'string' ? body.data.certificateUrl.trim() : '';
+
+    if (!body?.success || !resolvedUrl) {
+      return { ok: false, status: 404, error: 'Certificate PDF URL is not available' };
+    }
+
+    return { ok: true, url: resolvedUrl };
+  } catch {
+    return { ok: false, status: 502, error: 'Verification service is currently unreachable' };
+  }
+}
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const targetUrl = searchParams.get('url');
-  const code = searchParams.get('code') || 'TMdemy';
+  const rawTargetUrl = searchParams.get('url')?.trim() || '';
+  const rawCode = searchParams.get('code')?.trim() || '';
   const isInline = searchParams.get('inline') === 'true';
 
-  if (!targetUrl) {
-    return NextResponse.json({ error: 'Missing certificate URL' }, { status: 400 });
+  if (!rawTargetUrl && !rawCode) {
+    return NextResponse.json(
+      { error: 'Missing certificate URL or certificate code' },
+      { status: 400 }
+    );
   }
 
-  const cleanCode = code.replace(/[^a-zA-Z0-9_-]/g, '_');
+  let candidateUrl = rawTargetUrl;
+
+  // Optional `?code=<certCode>` lookup when no raw external URL is supplied
+  if (!candidateUrl && rawCode) {
+    if (!isValidCertificateCodeParam(rawCode)) {
+      return NextResponse.json({ error: 'Invalid certificate code format' }, { status: 400 });
+    }
+    const lookup = await resolveCertificateUrlByCode(rawCode);
+    if (!lookup.ok) {
+      return NextResponse.json({ error: lookup.error }, { status: lookup.status });
+    }
+    candidateUrl = lookup.url;
+  }
+
+  const allowedCloudName = resolveConfiguredCloudName(process.env);
+  const validation = validateCertificateDownloadUrl(candidateUrl, allowedCloudName);
+  if (!validation.ok) {
+    return NextResponse.json({ error: validation.error }, { status: validation.status });
+  }
+
+  const cleanCode = (rawCode || 'TMdemy').replace(/[^a-zA-Z0-9_-]/g, '_');
   const filename = `Certificate_${cleanCode}.pdf`;
 
   try {
-    let fetchUrl = targetUrl;
+    const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
+    const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
 
-    // Check if Cloudinary URL
-    if (targetUrl.includes('cloudinary.com')) {
-      const cloudName = process.env.CLOUDINARY_CLOUD_NAME || 'dxostp23y';
-      const apiKey = process.env.CLOUDINARY_API_KEY || '116242874491284';
-      const apiSecret = process.env.CLOUDINARY_API_SECRET || 'mQhK02-LzSgJ5ct4Iv0Egw0FeSA';
+    const fetchUrl =
+      apiKey && apiSecret
+        ? buildSignedCloudinaryDownloadUrl({
+            cloudName: validation.cloudName,
+            publicId: validation.publicId,
+            apiKey,
+            apiSecret,
+          })
+        : validation.normalizedUrl;
 
-      // Extract public_id from Cloudinary URL (e.g. /upload/v12345/certificates/cert.pdf)
-      const match = targetUrl.match(/\/upload\/(?:fl_[^/]+\/)?(?:v\d+\/)?(.+\.pdf)/i);
-      const publicId = match ? match[1] : '';
-
-      if (publicId && apiKey && apiSecret) {
-        const timestamp = Math.floor(Date.now() / 1000);
-        const stringToSign = `public_id=${publicId}&timestamp=${timestamp}&type=upload${apiSecret}`;
-        const signature = crypto.createHash('sha1').update(stringToSign).digest('hex');
-
-        fetchUrl = `https://api.cloudinary.com/v1_1/${cloudName}/raw/download?api_key=${apiKey}&public_id=${encodeURIComponent(
-          publicId
-        )}&signature=${signature}&timestamp=${timestamp}&type=upload`;
-      }
-    }
-
-    const upstreamRes = await fetch(fetchUrl);
+    const upstreamRes = await fetch(fetchUrl, {
+      redirect: 'error',
+      cache: 'no-store',
+    });
 
     if (!upstreamRes.ok) {
-      console.error(`Upstream PDF fetch failed: ${upstreamRes.status} on ${fetchUrl}`);
+      console.error(
+        `Upstream certificate PDF fetch failed: status=${upstreamRes.status} publicId=${validation.publicId}`
+      );
       return NextResponse.json(
         { error: 'Failed to retrieve certificate from storage server' },
-        { status: upstreamRes.status }
+        { status: upstreamRes.status === 404 ? 404 : 502 }
       );
     }
 
@@ -62,11 +130,11 @@ export async function GET(request: NextRequest) {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `${isInline ? 'inline' : 'attachment'}; filename="${filename}"`,
         'Content-Length': pdfBuffer.byteLength.toString(),
-        'Cache-Control': 'public, max-age=3600, s-maxage=3600',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, max-age=3600',
       },
     });
-  } catch (error) {
-    console.error('Error in certificate download proxy:', error);
+  } catch {
     return NextResponse.json(
       { error: 'Internal server error while retrieving certificate PDF' },
       { status: 500 }

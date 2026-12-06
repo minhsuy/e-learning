@@ -339,7 +339,7 @@ test('4. Navigation Separation & Core UI SSR Rendering', async (t) => {
     assert.ok(ADMIN_NAV_ITEMS.some((i) => i.path === '/admin/payments'));
   });
 
-  await t.test('TeacherWalletOverview renders exact BigInt VND, activePolicy===null fallback & disabled STEP 10 note', () => {
+  await t.test('TeacherWalletOverview renders exact BigInt VND, activePolicy===null fallback & live withdrawal button', () => {
     const load = loader();
     const { TeacherWalletOverview } = load('@/components/teacher/earnings/teacher-wallet-overview');
 
@@ -361,14 +361,14 @@ test('4. Navigation Separation & Core UI SSR Rendering', async (t) => {
         loading: false,
         error: null,
         onRetry: () => {},
+        onRequestWithdrawal: () => {},
       })
     );
 
     assert.ok(html.includes('9.007.199.254.740.993.001'));
     assert.ok(html.includes('400.000'));
     assert.ok(html.includes('280.000'));
-    assert.ok(html.includes('STEP 10'));
-    assert.ok(html.includes('disabled'));
+    assert.ok(html.includes('Yêu cầu rút tiền'));
     assert.ok(html.includes('chưa có chính sách hoa hồng'));
   });
 

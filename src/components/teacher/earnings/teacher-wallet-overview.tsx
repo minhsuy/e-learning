@@ -9,24 +9,32 @@ import {
   Info,
   AlertTriangle,
   RefreshCw,
-  Lock,
+  ArrowUpRight,
 } from 'lucide-react';
 import { formatCommissionDateTime, NormalizedCommissionError } from '@/lib/commission-earnings';
+import { canTeacherRequestPayout } from '@/lib/teacher-payout';
 import { formatBpsPercent, formatVnd } from '@/lib/vndCurrency';
 import { TeacherEarningsOverviewData } from '@/types/commission-earnings';
+import { TeacherPayoutSummaryData } from '@/types/teacher-payout';
 
 interface TeacherWalletOverviewProps {
   data: TeacherEarningsOverviewData | null;
+  payoutSummary?: TeacherPayoutSummaryData | null;
   loading: boolean;
   error: NormalizedCommissionError | null;
   onRetry: () => void;
+  onRequestWithdrawal?: () => void;
 }
+
+const DEFAULT_MIN_PAYOUT_VND = '100000';
 
 export function TeacherWalletOverview({
   data,
+  payoutSummary = null,
   loading,
   error,
   onRetry,
+  onRequestWithdrawal,
 }: TeacherWalletOverviewProps) {
   if (loading) {
     return (
@@ -72,6 +80,11 @@ export function TeacherWalletOverview({
   if (!data) return null;
 
   const { currentBalances, counts, activePolicy, balanceAsOf } = data;
+  const availableBalance = payoutSummary?.availableBalance ?? currentBalances.availableBalance;
+  const reservedBalance = payoutSummary?.reservedBalance ?? currentBalances.reservedBalance;
+  const paidOutBalance = payoutSummary?.paidOutBalance ?? currentBalances.paidOutBalance;
+  const minPayoutAmountVnd = payoutSummary?.minPayoutAmountVnd ?? DEFAULT_MIN_PAYOUT_VND;
+  const canWithdraw = canTeacherRequestPayout(availableBalance, minPayoutAmountVnd);
 
   return (
     <div className="space-y-4">
@@ -88,7 +101,7 @@ export function TeacherWalletOverview({
             </span>
           </div>
           <p className="text-2xl sm:text-3xl font-extrabold tabular-nums tracking-tight">
-            {formatVnd(currentBalances.availableBalance)}
+            {formatVnd(availableBalance)}
           </p>
           <p className="text-xs text-purple-100/90 mt-2">
             {counts.availableEarnings} khoản thu nhập đã hết thời gian tạm giữ
@@ -132,7 +145,7 @@ export function TeacherWalletOverview({
         </div>
       </div>
 
-      {/* Secondary Ledger Info & STEP 10 Payout Informational Strip (NO fake payout form) */}
+      {/* Policy Card + Live Withdrawal Action Strip */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Active Commission Policy Card */}
         <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-[#17141f] border border-[#f1ebff] dark:border-[#2b2438] p-4 sm:p-5">
@@ -191,42 +204,53 @@ export function TeacherWalletOverview({
           </p>
         </div>
 
-        {/* Reserved / Paid Out + STEP 10 Informational Note */}
+        {/* Reserved / Paid Out + Live STEP 10 Withdrawal CTA */}
         <div className="lg:col-span-5 rounded-2xl bg-[#fdfbff] dark:bg-[#1c1826] border border-[#e9defa] dark:border-[#2b2438] p-4 sm:p-5 flex flex-col justify-between gap-3">
           <div className="grid grid-cols-2 gap-3">
             <div className="rounded-xl bg-white dark:bg-[#17141f] border border-[#f1ebff] dark:border-[#2b2438] p-3">
               <p className="text-[11px] font-medium text-[#635a72] dark:text-[#a9a0b2]">
                 Đang giữ chờ rút (Reserved)
               </p>
-              <p className="text-sm font-bold text-[#1c192c] dark:text-[#f4eeff] tabular-nums mt-1">
-                {formatVnd(currentBalances.reservedBalance)}
+              <p className="text-sm font-bold text-[#7240b8] dark:text-[#c4a6ff] tabular-nums mt-1">
+                {formatVnd(reservedBalance)}
               </p>
             </div>
             <div className="rounded-xl bg-white dark:bg-[#17141f] border border-[#f1ebff] dark:border-[#2b2438] p-3">
               <p className="text-[11px] font-medium text-[#635a72] dark:text-[#a9a0b2]">
                 Đã chi trả (Paid Out)
               </p>
-              <p className="text-sm font-bold text-[#1c192c] dark:text-[#f4eeff] tabular-nums mt-1">
-                {formatVnd(currentBalances.paidOutBalance)}
+              <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-1">
+                {formatVnd(paidOutBalance)}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-3 pt-1">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
             <div className="flex items-start gap-2 text-[11px] text-[#635a72] dark:text-[#a9a0b2]">
               <Info className="w-3.5 h-3.5 text-[#7240b8] dark:text-[#a87ffb] shrink-0 mt-0.5" />
               <span>
-                Tính năng yêu cầu rút tiền & giải ngân (Payout) sẽ ra mắt ở giai đoạn tiếp theo (STEP 10).
+                {canWithdraw
+                  ? `Số dư khả dụng đủ điều kiện rút tối thiểu (${formatVnd(minPayoutAmountVnd)}).`
+                  : `Cần tối thiểu ${formatVnd(minPayoutAmountVnd)} khả dụng để tạo yêu cầu rút tiền.`}
               </span>
             </div>
             <button
               type="button"
-              disabled
-              title="Tính năng rút tiền sẽ khả dụng ở STEP 10"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-[#2b2438] text-slate-400 dark:text-slate-500 text-xs font-semibold cursor-not-allowed shrink-0"
+              disabled={!canWithdraw || !onRequestWithdrawal}
+              onClick={onRequestWithdrawal}
+              title={
+                canWithdraw
+                  ? 'Tạo yêu cầu rút tiền về tài khoản ngân hàng'
+                  : `Số dư khả dụng chưa đạt mức rút tối thiểu ${formatVnd(minPayoutAmountVnd)}`
+              }
+              className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold shrink-0 transition-colors ${
+                canWithdraw && onRequestWithdrawal
+                  ? 'bg-[#7240b8] hover:bg-[#5e3299] text-white cursor-pointer shadow-xs'
+                  : 'bg-slate-100 dark:bg-[#2b2438] text-slate-400 dark:text-slate-500 cursor-not-allowed'
+              }`}
             >
-              <Lock className="w-3.5 h-3.5" />
-              Rút tiền (Sắp ra mắt)
+              <ArrowUpRight className="w-4 h-4" />
+              Yêu cầu rút tiền
             </button>
           </div>
         </div>

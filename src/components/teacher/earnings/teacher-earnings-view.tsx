@@ -2,17 +2,28 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Wallet, BarChart3, ListOrdered, BookOpenCheck, ExternalLink } from 'lucide-react';
+import {
+  Wallet,
+  BarChart3,
+  ListOrdered,
+  BookOpenCheck,
+  ArrowUpRight,
+  ExternalLink,
+} from 'lucide-react';
 import { extractCommissionApiError, NormalizedCommissionError } from '@/lib/commission-earnings';
 import { teacherEarningsService } from '@/services/teacher-earnings.service';
+import { teacherPayoutService } from '@/services/teacher-payout.service';
 import { teacherStatisticsService } from '@/services/teacher-statistics.service';
 import { TeacherEarningsOverviewData } from '@/types/commission-earnings';
+import { TeacherPayoutSummaryData } from '@/types/teacher-payout';
 import { TeacherWalletOverview } from './teacher-wallet-overview';
 import { TeacherEarningsStatistics } from './teacher-earnings-statistics';
 import { TeacherEarningsTable } from './teacher-earnings-table';
 import { TeacherTransactionsPanel } from './teacher-transactions-panel';
+import { TeacherPayoutsPanel } from './teacher-payouts-panel';
+import { TeacherWithdrawalModal } from './teacher-withdrawal-modal';
 
-type ActiveTab = 'statistics' | 'earnings' | 'transactions';
+type ActiveTab = 'statistics' | 'earnings' | 'payouts' | 'transactions';
 
 interface CourseOption {
   id: string;
@@ -22,16 +33,27 @@ interface CourseOption {
 export function TeacherEarningsView() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('statistics');
   const [overview, setOverview] = useState<TeacherEarningsOverviewData | null>(null);
+  const [payoutSummary, setPayoutSummary] = useState<TeacherPayoutSummaryData | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [overviewError, setOverviewError] = useState<NormalizedCommissionError | null>(null);
   const [courses, setCourses] = useState<CourseOption[]>([]);
+  const [withdrawalModalOpen, setWithdrawalModalOpen] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
-  const loadOverview = useCallback(async (signal?: AbortSignal) => {
+  const loadWalletAndPayoutSummary = useCallback(async (signal?: AbortSignal) => {
     setOverviewLoading(true);
     setOverviewError(null);
     try {
-      const res = await teacherEarningsService.getOverview({ signal });
-      setOverview(res.data);
+      const [overviewRes, payoutRes] = await Promise.all([
+        teacherEarningsService.getOverview({ signal }),
+        teacherPayoutService.getTeacherPayoutSummary({ signal }).catch(() => null),
+      ]);
+      if (!signal?.aborted) {
+        setOverview(overviewRes.data);
+        if (payoutRes?.data) {
+          setPayoutSummary(payoutRes.data);
+        }
+      }
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return;
       setOverviewError(extractCommissionApiError(err, 'Không thể tải tổng quan ví hoa hồng.'));
@@ -43,7 +65,7 @@ export function TeacherEarningsView() {
   useEffect(() => {
     const controller = new AbortController();
     void Promise.resolve().then(() => {
-      if (!controller.signal.aborted) void loadOverview(controller.signal);
+      if (!controller.signal.aborted) void loadWalletAndPayoutSummary(controller.signal);
     });
 
     // Fetch teacher's own courses for optional courseId filter dropdown
@@ -63,7 +85,15 @@ export function TeacherEarningsView() {
       });
 
     return () => controller.abort();
-  }, [loadOverview]);
+  }, [loadWalletAndPayoutSummary]);
+
+  const handleWalletMutated = () => {
+    void loadWalletAndPayoutSummary();
+    setRefreshKey((k) => k + 1);
+  };
+
+  const openPayoutsCount =
+    (payoutSummary?.payoutCounts.requested ?? 0) + (payoutSummary?.payoutCounts.approved ?? 0);
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
@@ -78,7 +108,7 @@ export function TeacherEarningsView() {
               Ví & Thu nhập hoa hồng
             </h1>
             <p className="text-xs sm:text-sm text-[#635a72] dark:text-[#a9a0b2] mt-0.5">
-              Theo dõi số dư chuẩn sổ cái, tỷ lệ chia sẻ hoa hồng và lịch sử mở khóa thu nhập.
+              Theo dõi số dư chuẩn sổ cái, yêu cầu rút tiền về ngân hàng và lịch sử mở khóa thu nhập.
             </p>
           </div>
         </div>
@@ -92,12 +122,14 @@ export function TeacherEarningsView() {
         </Link>
       </div>
 
-      {/* Authoritative Wallet Overview & Policy Banner */}
+      {/* Authoritative Wallet Overview & Live Withdrawal Button */}
       <TeacherWalletOverview
         data={overview}
+        payoutSummary={payoutSummary}
         loading={overviewLoading}
         error={overviewError}
-        onRetry={() => loadOverview()}
+        onRetry={() => loadWalletAndPayoutSummary()}
+        onRequestWithdrawal={() => setWithdrawalModalOpen(true)}
       />
 
       {/* Section Tabs */}
@@ -105,6 +137,12 @@ export function TeacherEarningsView() {
         {[
           { id: 'statistics' as const, label: 'Biểu đồ & Phân bổ', icon: BarChart3 },
           { id: 'earnings' as const, label: 'Danh sách thu nhập', icon: ListOrdered },
+          {
+            id: 'payouts' as const,
+            label: 'Lịch sử rút tiền',
+            icon: ArrowUpRight,
+            badge: openPayoutsCount > 0 ? String(openPayoutsCount) : undefined,
+          },
           { id: 'transactions' as const, label: 'Lịch sử sổ cái', icon: BookOpenCheck },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -121,7 +159,12 @@ export function TeacherEarningsView() {
               }`}
             >
               <Icon className="w-4 h-4" />
-              {tab.label}
+              <span>{tab.label}</span>
+              {tab.badge && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#f7f1ff] dark:bg-[#2b2438] text-[#7240b8] dark:text-[#c4a6ff]">
+                  {tab.badge}
+                </span>
+              )}
             </button>
           );
         })}
@@ -130,7 +173,26 @@ export function TeacherEarningsView() {
       {/* Tab Content */}
       {activeTab === 'statistics' && <TeacherEarningsStatistics courses={courses} />}
       {activeTab === 'earnings' && <TeacherEarningsTable courses={courses} />}
-      {activeTab === 'transactions' && <TeacherTransactionsPanel />}
+      {activeTab === 'payouts' && (
+        <TeacherPayoutsPanel refreshKey={refreshKey} onPayoutMutated={handleWalletMutated} />
+      )}
+      {activeTab === 'transactions' && <TeacherTransactionsPanel refreshKey={refreshKey} />}
+
+      {/* Live Withdrawal Request Modal */}
+      {overview && (
+        <TeacherWithdrawalModal
+          key={withdrawalModalOpen ? 'open' : 'closed'}
+          open={withdrawalModalOpen}
+          availableBalance={payoutSummary?.availableBalance ?? overview.currentBalances.availableBalance}
+          minPayoutAmountVnd={payoutSummary?.minPayoutAmountVnd ?? '100000'}
+          maxPayoutAmountVnd={payoutSummary?.maxPayoutAmountVnd ?? '9999999999'}
+          onClose={() => setWithdrawalModalOpen(false)}
+          onSuccess={() => {
+            handleWalletMutated();
+            setActiveTab('payouts');
+          }}
+        />
+      )}
     </div>
   );
 }

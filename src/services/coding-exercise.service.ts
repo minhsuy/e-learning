@@ -11,6 +11,8 @@ import {
   SubmitCodeResponse,
   CodingSubmissionsListResponse,
   ReverifyCodingExerciseResponse,
+  AiMentorFeedbackResponse,
+  LessonCodingProgressResponse,
 } from '@/types/coding-exercise';
 
 /**
@@ -41,7 +43,21 @@ export const codingExerciseService = {
   ): Promise<CodingExercisesListResponse> {
     return apiClient.get<CodingExercisesListResponse>(
       `/api/coding-exercises/lesson/${encodeURIComponent(lessonId)}/public`,
-      { signal: options?.signal }
+      { signal: options?.signal, cache: 'no-store' }
+    );
+  },
+
+  /**
+   * Học viên xem tiến độ làm bài tập lập trình của bài học (trạng thái hoàn thành từng bài).
+   * GET /api/coding-exercises/lesson/:lessonId/progress
+   */
+  async getLessonCodingProgress(
+    lessonId: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<LessonCodingProgressResponse> {
+    return apiClient.get<LessonCodingProgressResponse>(
+      `/api/coding-exercises/lesson/${encodeURIComponent(lessonId)}/progress`,
+      { signal: options?.signal, cache: 'no-store' }
     );
   },
 
@@ -173,7 +189,7 @@ export const codingExerciseService = {
     return apiClient.post<RunCodeResponse>(
       `/api/coding-exercises/${encodeURIComponent(exerciseId)}/run`,
       payload,
-      { signal: options?.signal }
+      { signal: options?.signal, cache: 'no-store' }
     );
   },
 
@@ -189,7 +205,7 @@ export const codingExerciseService = {
     return apiClient.post<SubmitCodeResponse>(
       `/api/coding-exercises/${encodeURIComponent(exerciseId)}/submit`,
       payload,
-      { signal: options?.signal }
+      { signal: options?.signal, cache: 'no-store' }
     );
   },
 
@@ -209,7 +225,7 @@ export const codingExerciseService = {
 
     return apiClient.get<CodingSubmissionsListResponse>(
       `/api/coding-exercises/${encodeURIComponent(exerciseId)}/submissions${qs}`,
-      { signal: options?.signal }
+      { signal: options?.signal, cache: 'no-store' }
     );
   },
 
@@ -224,7 +240,38 @@ export const codingExerciseService = {
   ): Promise<SubmitCodeResponse> {
     return apiClient.get<SubmitCodeResponse>(
       `/api/coding-exercises/${encodeURIComponent(exerciseId)}/submissions/${encodeURIComponent(submissionId)}`,
-      { signal: options?.signal }
+      { signal: options?.signal, cache: 'no-store' }
+    );
+  },
+
+  /**
+   * Yêu cầu AI Socratic Code Mentor phân tích bài nộp (hoặc trả về bản cached 1-1).
+   * POST /api/coding-exercises/:id/submissions/:submissionId/ai-mentor
+   */
+  async requestAiMentorFeedback(
+    exerciseId: string,
+    submissionId: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<AiMentorFeedbackResponse> {
+    return apiClient.post<AiMentorFeedbackResponse>(
+      `/api/coding-exercises/${encodeURIComponent(exerciseId)}/submissions/${encodeURIComponent(submissionId)}/ai-mentor`,
+      {},
+      { signal: options?.signal, cache: 'no-store' }
+    );
+  },
+
+  /**
+   * Lấy phản hồi AI Code Mentor đã lưu trong cache (không gọi Gemini, không trừ hạn mức ngày).
+   * GET /api/coding-exercises/:id/submissions/:submissionId/ai-mentor
+   */
+  async getAiMentorFeedback(
+    exerciseId: string,
+    submissionId: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<AiMentorFeedbackResponse> {
+    return apiClient.get<AiMentorFeedbackResponse>(
+      `/api/coding-exercises/${encodeURIComponent(exerciseId)}/submissions/${encodeURIComponent(submissionId)}/ai-mentor`,
+      { signal: options?.signal, cache: 'no-store' }
     );
   },
 };

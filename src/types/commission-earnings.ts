@@ -12,7 +12,12 @@ export type CommissionTimezone = 'Asia/Ho_Chi_Minh' | 'UTC';
 export type TeacherEarningsPeriod = '7days' | '30days' | '12months' | 'custom';
 export type AdminEarningsPeriod = '7days' | '30days' | '12months' | 'custom' | 'all';
 export type EarningStatus = 'pending' | 'available';
-export type LedgerEntryType = 'earning_recognized' | 'earning_released';
+export type LedgerEntryType =
+  | 'earning_recognized'
+  | 'earning_released'
+  | 'payout_requested'
+  | 'payout_released'
+  | 'payout_paid';
 export type EarningSortBy = 'recognizedAt' | 'availableAt' | 'teacherAmount';
 export type SortOrder = 'asc' | 'desc';
 
@@ -134,7 +139,8 @@ export interface AdminEarningItem extends TeacherEarningItem {
 export interface TeacherLedgerTransactionItem {
   id: string;
   entryType: LedgerEntryType;
-  earningId: string;
+  earningId: string | null;
+  payoutId?: string | null;
   teacherId?: string;
   currency: 'VND';
   pendingDelta: VndString;

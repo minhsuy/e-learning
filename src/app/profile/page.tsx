@@ -32,6 +32,7 @@ import { UserProfile } from '@/types/auth';
 import { ApiEnrollmentItem } from '@/types/enrollment';
 import { EditProfileModal } from '@/components/profile/edit-profile-modal';
 import { AccountSecurityCard } from '@/components/profile/account-security-card';
+import { ProfileStreakCalendarSection } from '@/components/gamification/streak-calendar-card';
 import { toast } from '@/lib/toast';
 
 function formatRole(role?: string): string {
@@ -839,6 +840,8 @@ export default function ProfilePage() {
                   </div>
                 </div>
               </div>
+              {/* SECTION: Streak V2 & 30-Day Activity Calendar */}
+              <ProfileStreakCalendarSection />
             </>
           ) : null}
         </div>

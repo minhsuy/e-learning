@@ -1,14 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { useAuth } from '@/contexts/auth-context';
-import { gamificationService } from '@/services/gamification.service';
-import {
-  RankName,
-  UserLeaderboardPosition,
-  UserStreak,
-  UserXpSummary,
-} from '@/types/gamification';
+import { useGamification } from '@/contexts/gamification-context';
+import { RankName } from '@/types/gamification';
 
 /**
  * Checks if the given ISO date string occurred on today's date in Asia/Ho_Chi_Minh (UTC+7).
@@ -122,86 +115,22 @@ export function getRankBadgeConfig(rankName?: RankName | string): {
 }
 
 /**
- * Hook to fetch and maintain Gamification Overview for Authenticated User.
+ * Compatibility hook delegating to shared `GamificationProvider` so all consumers
+ * (`LeaderboardPage`, etc.) share one session fetch without duplicate network calls.
  */
 export function useGamificationOverview() {
-  const { user, status } = useAuth();
-  const [xpSummary, setXpSummary] = useState<UserXpSummary | null>(null);
-  const [streak, setStreak] = useState<UserStreak | null>(null);
-  const [position, setPosition] = useState<UserLeaderboardPosition | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchOverview = useCallback(async () => {
-    if (status !== 'authenticated' || !user) {
-      setXpSummary(null);
-      setStreak(null);
-      setPosition(null);
-      setIsLoading(false);
-      return;
-    }
-
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      const [xpRes, streakRes, posRes] = await Promise.allSettled([
-        gamificationService.getXpSummary(),
-        gamificationService.getStreak(),
-        gamificationService.getUserLeaderboardPosition(),
-      ]);
-
-      if (xpRes.status === 'fulfilled' && xpRes.value.data) {
-        setXpSummary(xpRes.value.data);
-      }
-      if (streakRes.status === 'fulfilled' && streakRes.value.data) {
-        setStreak(streakRes.value.data);
-      }
-      if (posRes.status === 'fulfilled' && posRes.value.data) {
-        setPosition(posRes.value.data);
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Không thể tải dữ liệu Gamification';
-      setError(msg);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [user, status]);
-
-  useEffect(() => {
-    let isCancelled = false;
-
-    const loadData = async () => {
-      await Promise.resolve();
-      if (isCancelled) return;
-      await fetchOverview();
-    };
-
-    void loadData();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [fetchOverview]);
-
-  // Derived properties
-  const hasStudiedToday = isTodayVietnam(streak?.lastActivityAt ?? xpSummary?.lastActivityAt ?? null);
-  const progressPercent = xpSummary
-    ? calculateRankProgress(
-        xpSummary.xpTotal,
-        xpSummary.rank.minXP,
-        xpSummary.nextRank?.minXP
-      )
-    : 0;
-
+  const ctx = useGamification();
   return {
-    xpSummary,
-    streak,
-    position,
-    isLoading,
-    error,
-    hasStudiedToday,
-    progressPercent,
-    refresh: fetchOverview,
+    xpSummary: ctx.xpSummary,
+    streak: ctx.streak,
+    position: ctx.position,
+    isLoading: ctx.isLoading,
+    error: ctx.error,
+    hasStudiedToday: ctx.hasStudiedToday,
+    isAtRisk: ctx.isAtRisk,
+    streakStatus: ctx.streakStatus,
+    progressPercent: ctx.progressPercent,
+    applyStreakUpdate: ctx.applyStreakUpdate,
+    refresh: () => ctx.refreshGamification({ silent: false }),
   };
 }

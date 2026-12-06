@@ -33,6 +33,7 @@ export const notificationService = {
       {
         params: queryParams,
         signal: options?.signal,
+        cache: 'no-store',
       }
     );
     return response;

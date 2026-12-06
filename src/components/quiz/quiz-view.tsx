@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { ApiQuizDetail, ApiQuizSubmissionData } from '@/types/quiz';
 import { quizService } from '@/services/quiz.service';
+import { useGamification } from '@/contexts/gamification-context';
 import { toast } from '@/lib/toast';
 import { AppApiError } from '@/types/api';
 
@@ -20,6 +21,7 @@ export function QuizView({
   onBackToLesson,
   onCompleted,
 }: QuizViewProps) {
+  const { applyStreakUpdate, refreshGamification } = useGamification();
   // Screen mode: 'overview' | 'taking' | 'review' | 'submitted'
   const [mode, setMode] = useState<'overview' | 'taking' | 'review' | 'submitted'>('overview');
 
@@ -212,6 +214,12 @@ export function QuizView({
             : 'Đã nộp bài làm kiểm tra thành công.'
         );
 
+        if (res.data.streak) {
+          applyStreakUpdate(res.data.streak);
+        } else {
+          void refreshGamification({ silent: true });
+        }
+
         // Notify parent Classroom for Learning Progress synchronization
         onCompleted?.({
           passed: res.data.passed,
@@ -239,7 +247,7 @@ export function QuizView({
     } finally {
       setIsSubmitting(false);
     }
-  }, [quizId, questions, answers, isSubmitting, onCompleted]);
+  }, [quizId, questions, answers, isSubmitting, onCompleted, applyStreakUpdate, refreshGamification]);
 
   // Determine pass status from submission data
   const passingThreshold = quiz.passingGrade || quiz.passing_grade || 80;

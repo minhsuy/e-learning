@@ -20,6 +20,7 @@ import {
 import { ApiPagination } from '@/types/api';
 import { toast } from '@/lib/toast';
 import { playNotificationSound } from '@/lib/sound';
+import { getNotificationTargetUrl } from '@/lib/notification-utils';
 
 export interface NotificationContextType {
   notifications: ApiNotification[];
@@ -311,15 +312,48 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       addRealtimeNotification(normalizedNotification);
       setLatestRealtimeNotification(normalizedNotification);
 
-      // Customized toast for LESSON vs other types
+      // Resolve deep-link route via centralized getNotificationTargetUrl (STUDY_REMINDER -> /courses/:slug or /my-courses, NEVER /roadmap)
+      const isTeacher = user?.role === 'teacher';
+      const targetUrl =
+        getNotificationTargetUrl(normalizedNotification, undefined, undefined, { isTeacher }) ||
+        undefined;
+      const persistedId = normalizedNotification.id || normalizedNotification._id;
+
+      const toastOptions = {
+        title:
+          normalizedType === 'STUDY_REMINDER'
+            ? 'Nhắc nhở học tập'
+            : normalizedType === 'LESSON'
+            ? 'Bài học mới'
+            : undefined,
+        href: targetUrl,
+        actionLabel:
+          normalizedType === 'STUDY_REMINDER' ? 'Vào học ngay →' : 'Xem chi tiết →',
+        duration: normalizedType === 'STUDY_REMINDER' ? 6000 : 4000,
+        onClick: () => {
+          if (persistedId) {
+            void notificationService.markAsRead(persistedId).catch(() => {});
+            setNotifications((prev) =>
+              prev.map((item) =>
+                item.id === persistedId || item._id === persistedId
+                  ? { ...item, isRead: true, read: true }
+                  : item
+              )
+            );
+          }
+        },
+      };
+
       if (normalizedType === 'LESSON') {
         toast.info(
           normalizedNotification.message ||
-            'Có bài học mới trong khóa học bạn đã đăng ký!'
+            'Có bài học mới trong khóa học bạn đã đăng ký!',
+          toastOptions
         );
       } else {
         toast.info(
-          normalizedNotification.message || 'Bạn có thông báo mới'
+          normalizedNotification.message || 'Bạn có thông báo mới',
+          toastOptions
         );
       }
     };

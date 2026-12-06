@@ -10,6 +10,7 @@ export type NotificationType =
   | 'LESSON'
   | 'COMMENT_REPLY'
   | 'QUIZ'
+  | 'STUDY_REMINDER'
   | (string & {});
 
 export interface ApiNotificationSender {
@@ -20,11 +21,17 @@ export interface ApiNotificationSender {
 }
 
 export interface NotificationMetadata {
-  courseId?: string;
-  courseSlug?: string;
+  courseId?: string | null;
+  courseSlug?: string | null;
   lessonId?: string;
   commentId?: string;
   parentId?: string;
+  reminderType?: string;
+  targetUrl?: string;
+  learningPathId?: string | null;
+  currentStreak?: number;
+  inactiveDays?: number;
+  isTest?: boolean;
   [key: string]: unknown;
 }
 

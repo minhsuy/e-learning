@@ -6,6 +6,7 @@ import Script from 'next/script';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/app-shell';
 import { useAuthContext } from '@/contexts/auth-context';
+import { useGamification } from '@/contexts/gamification-context';
 import { courseService } from '@/services/course.service';
 import { lessonService } from '@/services/lesson.service';
 import { progressService } from '@/services/progress.service';
@@ -25,8 +26,8 @@ import { videoService } from '@/services/video.service';
 import { LessonPlaybackData } from '@/types/video';
 import { lessonAiContentService } from '@/services/lesson-ai-content.service';
 import { codingExerciseService } from '@/services/coding-exercise.service';
+import { filterExercisesByLesson } from '@/types/coding-exercise';
 import { LessonSummaryViewer } from '@/components/common/lesson-summary-viewer';
-import { StudentCodingView } from '@/components/coding-exercise/student-coding-view';
 import { Loader2 } from 'lucide-react';
 import { QuizView } from '@/components/quiz/quiz-view';
 import { CourseRatingSection } from '@/components/course/course-rating-section';
@@ -37,7 +38,7 @@ interface ChapterWithLessons extends ApiCourseChapter {
   fullLessons: ApiLessonItem[];
 }
 
-const VALID_CLASSROOM_TABS = ['overview', 'summary', 'quiz', 'coding', 'qa', 'notes', 'reviews'] as const;
+const VALID_CLASSROOM_TABS = ['overview', 'summary', 'quiz', 'qa', 'notes', 'reviews'] as const;
 type ClassroomTab = (typeof VALID_CLASSROOM_TABS)[number];
 
 function formatDuration(seconds?: number): string {
@@ -153,6 +154,7 @@ export default function ClassroomPage() {
   const initialLessonParam = searchParams?.get('lesson');
 
   const { user, isAuthenticated } = useAuthContext();
+  const { applyStreakUpdate, refreshGamification } = useGamification();
 
   // Core Data States
   const [course, setCourse] = useState<ApiCourseDetail | null>(null);
@@ -199,6 +201,7 @@ export default function ClassroomPage() {
   const [expandedChapters, setExpandedChapters] = useState<Record<string, boolean>>({});
 
   // Synchronize active tab if navigated via notification (tab=qa or commentId present)
+  // and redirect legacy ?tab=coding links to the dedicated /learn/[slug]/coding studio.
   useEffect(() => {
     let isCancelled = false;
 
@@ -207,6 +210,17 @@ export default function ClassroomPage() {
       if (isCancelled) return;
 
       const tabParam = searchParams?.get('tab');
+      if (tabParam === 'coding' && slug) {
+        const lessonParam = searchParams?.get('lesson');
+        const exerciseParam = searchParams?.get('exercise');
+        const nextParams = new URLSearchParams();
+        if (lessonParam) nextParams.set('lesson', lessonParam);
+        if (exerciseParam) nextParams.set('exercise', exerciseParam);
+        const qs = nextParams.toString();
+        router.replace(`/learn/${slug}/coding${qs ? `?${qs}` : ''}`);
+        return;
+      }
+
       const commentParam = searchParams?.get('commentId') || searchParams?.get('comment');
       if (tabParam === 'qa' || commentParam) {
         setActiveTab('qa');
@@ -220,7 +234,14 @@ export default function ClassroomPage() {
     return () => {
       isCancelled = true;
     };
-  }, [searchParams]);
+  }, [searchParams, slug, router]);
+
+  const handleOpenCodingStudio = useCallback(() => {
+    if (!slug) return;
+    const activeLessonId = activeLesson?.id || activeLesson?._id || '';
+    if (!activeLessonId) return;
+    router.push(`/learn/${slug}/coding?lesson=${encodeURIComponent(activeLessonId)}`);
+  }, [slug, activeLesson, router]);
 
   // Lesson Summary & Coding Exercise States
   const [lessonSummary, setLessonSummary] = useState<string | null>(null);
@@ -436,13 +457,22 @@ export default function ClassroomPage() {
         if (isCurrent) setIsLoadingSummary(false);
       }
 
-      // Load Published Coding Exercises Count
+      // Load Published Coding Exercises Count (strictly scoped to activeLesson)
+      if (isCurrent) {
+        setCodingExerciseCount(0);
+      }
       try {
         const codeRes = await codingExerciseService.getPublicExercisesByLesson(lessonId, {
           signal: controller.signal,
         });
         if (isCurrent) {
-          setCodingExerciseCount(codeRes?.data?.length || 0);
+          const list = Array.isArray(codeRes?.data)
+            ? codeRes.data.map((ex) => ({
+                ...ex,
+                lessonId: ex.lessonId ?? ex.lesson?.id ?? lessonId,
+              }))
+            : [];
+          setCodingExerciseCount(filterExercisesByLesson(list, lessonId).length);
         }
       } catch {
         if (isCurrent) setCodingExerciseCount(0);
@@ -979,6 +1009,11 @@ export default function ClassroomPage() {
         } else {
           toast.success('Đã đánh dấu hoàn thành bài học!');
         }
+        if (res.data?.streak) {
+          applyStreakUpdate(res.data.streak);
+        } else {
+          void refreshGamification({ silent: true });
+        }
       }
     } catch (err: unknown) {
       const msg = err instanceof AppApiError ? err.message : 'Không thể cập nhật tiến độ học.';
@@ -1026,6 +1061,11 @@ export default function ClassroomPage() {
         }
       } else {
         toast.success('🎉 Đạt bài kiểm tra! Tiến độ bài học đã được tự động ghi nhận.');
+      }
+      if (res.data?.streak) {
+        applyStreakUpdate(res.data.streak);
+      } else {
+        void refreshGamification({ silent: true });
       }
     } catch (err: unknown) {
       const msg = err instanceof AppApiError ? err.message : 'Không thể tự động đồng bộ tiến độ bài học.';
@@ -1718,7 +1758,7 @@ export default function ClassroomPage() {
 
                 {codingExerciseCount > 0 && (
                   <button
-                    onClick={() => setActiveTab('coding')}
+                    onClick={handleOpenCodingStudio}
                     className="px-3.5 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/40 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border border-blue-200 dark:border-blue-800"
                   >
                     <span className="material-symbols-outlined text-[18px]">terminal</span>
@@ -1790,20 +1830,16 @@ export default function ClassroomPage() {
                     <span className="w-2 h-2 rounded-full bg-[#7240b8] dark:bg-[#a87ffb] animate-pulse" />
                   )}
                 </button>
-                <button
-                  onClick={() => setActiveTab('coding')}
-                  className={`px-4 py-3.5 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                    activeTab === 'coding'
-                      ? 'border-[#7240b8] text-[#7240b8] dark:border-[#a87ffb] dark:text-[#a87ffb]'
-                      : 'border-transparent text-[#635a72] dark:text-[#b4a9c7] hover:text-[#1c192c] dark:hover:text-[#f4eeff]'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-[18px]">terminal</span>
-                  <span>Bài tập lập trình {codingExerciseCount > 0 ? `(${codingExerciseCount})` : ''}</span>
-                  {codingExerciseCount > 0 && (
+                {codingExerciseCount > 0 && (
+                  <button
+                    onClick={handleOpenCodingStudio}
+                    className="px-4 py-3.5 text-xs font-bold transition-all border-b-2 border-transparent text-[#635a72] dark:text-[#b4a9c7] hover:text-[#1c192c] dark:hover:text-[#f4eeff] flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">terminal</span>
+                    <span>Bài tập lập trình ({codingExerciseCount})</span>
                     <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
-                  )}
-                </button>
+                  </button>
+                )}
                 <button
                   onClick={() => setActiveTab('qa')}
                   className={`px-4 py-3.5 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 shrink-0 cursor-pointer ${
@@ -1934,25 +1970,6 @@ export default function ClassroomPage() {
                         >
                           Quay lại nội dung bài học
                         </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* TAB: CODING EXERCISE */}
-                {activeTab === 'coding' && (
-                  <div className="flex flex-col gap-6">
-                    {activeLesson ? (
-                      <StudentCodingView
-                        lessonId={activeLesson.id || activeLesson._id || ''}
-                        isEnrolled={canAccessActiveLesson}
-                        onCompleted={() => {
-                          toast.success('Đã ghi nhận kết quả bài tập lập trình vào tiến độ học tập!');
-                        }}
-                      />
-                    ) : (
-                      <div className="py-12 text-center text-xs text-[#635a72] dark:text-[#b4a9c7]">
-                        Vui lòng chọn bài học để xem bài tập lập trình.
                       </div>
                     )}
                   </div>

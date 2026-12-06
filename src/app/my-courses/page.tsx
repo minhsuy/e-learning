@@ -11,6 +11,7 @@ import { ApiCourseProgressData } from '@/types/progress';
 import { ApiCertificate } from '@/types/certificate';
 import { certificateService } from '@/services/certificate.service';
 import { AppApiError } from '@/types/api';
+import { StudyReminderQuickTrigger } from '@/components/study-reminders/study-reminder-quick-trigger';
 
 const DEFAULT_THUMBNAIL =
   'https://plus.unsplash.com/premium_photo-1720287601920-ee8c503af775?q=80&w=1170&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D';
@@ -325,23 +326,26 @@ export default function MyCoursesPage() {
               </p>
             </div>
 
-            {/* Header Status Pill (from Stitch) */}
+            {/* Header Status Pill & Study Reminder V2 Trigger */}
             {isAuthenticated && (
-              <div className="inline-flex items-center gap-2.5 self-start lg:self-auto px-4 py-2 rounded-full bg-white dark:bg-[#1d1926] border border-zinc-200/80 dark:border-[#2f2742] shadow-2xs text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-                <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-                  {counts.all} khóa học đã đăng ký
-                </span>
-                <span className="text-zinc-300 dark:text-zinc-600">•</span>
-                <span className="text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                  <span
-                    className="material-symbols-outlined text-[16px]"
-                    style={{ fontVariationSettings: "'FILL' 1" }}
-                  >
-                    verified
+              <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-auto">
+                <StudyReminderQuickTrigger variant="toolbar" />
+                <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-white dark:bg-[#1d1926] border border-zinc-200/80 dark:border-[#2f2742] shadow-2xs text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                    {counts.all} khóa học đã đăng ký
                   </span>
-                  {counts.completed} chứng chỉ sẵn sàng
-                </span>
+                  <span className="text-zinc-300 dark:text-zinc-600">•</span>
+                  <span className="text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1">
+                    <span
+                      className="material-symbols-outlined text-[16px]"
+                      style={{ fontVariationSettings: "'FILL' 1" }}
+                    >
+                      verified
+                    </span>
+                    {counts.completed} chứng chỉ sẵn sàng
+                  </span>
+                </div>
               </div>
             )}
           </div>

@@ -6,6 +6,8 @@ import { AppShell } from '@/components/layout/app-shell';
 import { mockUserSettingsData, UserSettingsData } from '@/data/mock-settings';
 import { useTheme } from '@/contexts/theme-context';
 import { useAuth } from '@/hooks/use-auth';
+import { useStudyReminders } from '@/hooks/use-study-reminders';
+import { StudyReminderSettingsForm } from '@/components/study-reminders/study-reminder-settings-form';
 import { toast } from '@/lib/toast';
 import { useSoundSetting } from '@/lib/sound';
 
@@ -48,8 +50,10 @@ export default function SettingsPage() {
   const [showNewPwd, setShowNewPwd] = useState(false);
   const [showConfirmPwd, setShowConfirmPwd] = useState(false);
 
+  // Study Reminder V2 real backend settings & history
+  const studyReminders = useStudyReminders();
+
   // Experience toggles
-  const [studyReminder, setStudyReminder] = useState(data.preferences.studyReminder);
   const [instructorMessages, setInstructorMessages] = useState(data.preferences.instructorMessages);
   const [leaderboardAlerts, setLeaderboardAlerts] = useState(data.preferences.leaderboardAlerts);
   const [publicProfile, setPublicProfile] = useState(data.preferences.publicProfile);
@@ -377,6 +381,55 @@ export default function SettingsPage() {
                     Lựa chọn theme sẽ được ghi nhớ trên thiết bị của bạn. Khi chọn <strong>Theo Hệ thống</strong>, TMdemy sẽ tự động chuyển đổi sang giao diện Tối khi hệ điều hành hoặc trình duyệt của bạn bật Dark Mode.
                   </div>
                 </div>
+              </section>
+            )}
+
+            {/* Section: THÔNG BÁO (Study Reminder V2 — Enrollment-grounded) */}
+            {activeTab === 'thong-bao' && (
+              <section className="bg-white dark:bg-[#1d1926] rounded-2xl p-6 shadow-2xs border border-[#f1ebff] dark:border-[#2f2742] flex flex-col gap-5">
+                <div className="flex items-center justify-between pb-3 border-b border-[#f7f1ff] dark:border-[#282136]">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-[#eddcff]/60 dark:bg-[#282136] text-[#7240b8] dark:text-[#a87ffb] flex items-center justify-center">
+                      <span className="material-symbols-outlined text-[20px]">notifications_active</span>
+                    </div>
+                    <div className="flex flex-col">
+                      <h2 className="text-lg font-bold text-[#1c192c] dark:text-[#f4eeff]">
+                        Nhắc nhở học tập
+                      </h2>
+                      <p className="text-xs text-[#635a72] dark:text-[#b4a9c7]">
+                        Quản lý lịch nhắc theo khóa học đã ghi danh và lịch sử gửi thông báo
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {studyReminders.isAuthenticated ? (
+                  <StudyReminderSettingsForm
+                    settings={studyReminders.settings}
+                    targetPreview={studyReminders.targetPreview}
+                    deliveries={studyReminders.deliveries}
+                    lastTestResult={studyReminders.lastTestResult}
+                    isLoading={studyReminders.isLoading}
+                    isSaving={studyReminders.isSaving}
+                    isTesting={studyReminders.isTesting}
+                    isRefreshingHistory={studyReminders.isRefreshingHistory}
+                    error={studyReminders.error}
+                    onSave={studyReminders.saveSettings}
+                    onTestTrigger={studyReminders.sendTestReminder}
+                    onRefreshHistory={() => studyReminders.refreshHistory()}
+                    onSavedSuccess={(saved) => {
+                      toast.success(
+                        saved.isEnabled
+                          ? `Đã bật nhắc nhở học tập lúc ${saved.reminderTime}!`
+                          : 'Đã tắt lịch nhắc nhở học tập.'
+                      );
+                    }}
+                  />
+                ) : (
+                  <p className="text-xs text-[#635a72] dark:text-[#b4a9c7]">
+                    Vui lòng đăng nhập để thiết lập lịch nhắc nhở học tập cho các khóa học của bạn.
+                  </p>
+                )}
               </section>
             )}
 
@@ -823,28 +876,25 @@ export default function SettingsPage() {
 
               {/* Toggle Items List */}
               <div className="flex flex-col gap-4">
-                {/* Toggle 1 */}
+                {/* Study Reminder V2 quick status entry */}
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex flex-col">
                     <span className="text-[13px] font-semibold text-[#1c192c] dark:text-[#f4eeff]">
-                      Tiến độ &amp; Nhắc học tập
+                      Nhắc nhở học tập (V2)
                     </span>
                     <span className="text-[12px] text-[#635a72] dark:text-[#b4a9c7]">
-                      Nhắc lịch học buổi tối và deadline bài tập
+                      {studyReminders.settings?.isEnabled
+                        ? `Đang bật lúc ${studyReminders.settings.reminderTime} (GMT+7)`
+                        : 'Nhắc đúng khóa học bạn đã ghi danh'}
                     </span>
                   </div>
-                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={studyReminder}
-                      onChange={(e) => {
-                        setStudyReminder(e.target.checked);
-                        showToast('Đã lưu tùy chọn thông báo học tập.');
-                      }}
-                      className="sr-only peer"
-                    />
-                    <div className="w-11 h-6 bg-[#e6dffa] dark:bg-[#332c45] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#7240b8]" />
-                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('thong-bao')}
+                    className="px-3 py-1.5 rounded-lg bg-[#eddcff]/60 dark:bg-[#282136] text-[#7240b8] dark:text-[#a87ffb] hover:bg-[#eddcff] dark:hover:bg-[#342a47] text-xs font-bold transition-colors shrink-0 cursor-pointer"
+                  >
+                    Cấu hình
+                  </button>
                 </div>
 
                 {/* Toggle 2 */}
