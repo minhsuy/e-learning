@@ -43,6 +43,20 @@ export interface UseAiTutorReturn {
   clearError: () => void;
 }
 
+function formatAiTutorError(err: unknown, fallback: string): string {
+  if (err instanceof AppApiError) {
+    const base = err.message?.trim() || fallback;
+    if (err.errorCode && err.statusCode >= 500) {
+      return `${base} (${err.errorCode})`;
+    }
+    return base;
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return err.message.trim();
+  }
+  return fallback;
+}
+
 export function useAiTutor({
   lessonId,
   isEnrolled = true,
@@ -57,17 +71,37 @@ export function useAiTutor({
   const [isCreatingSession, setIsCreatingSession] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [ragStatus, setRagStatus] = useState<RagStatus | null>(null);
-  const [statusFilter, setStatusFilter] = useState<'active' | 'archived' | 'all'>('active');
+  const [statusFilter, setStatusFilterState] = useState<'active' | 'archived' | 'all'>('active');
 
-  // Track active lesson to prevent race conditions across lesson switches
+  // Synchronous refs to prevent stale closures and race conditions across clicks / lesson switches
   const currentLessonIdRef = useRef<string | undefined>(lessonId);
-  useEffect(() => {
-    currentLessonIdRef.current = lessonId;
-  }, [lessonId]);
+  const activeSessionIdRef = useRef<string | null>(null);
+  const sessionsRef = useRef<AiTutorSession[]>([]);
+  const isSendingRef = useRef<boolean>(false);
+  const isCreatingSessionRef = useRef<boolean>(false);
+  const skipNextFilterLoadRef = useRef<boolean>(false);
 
   // Active abort controllers
   const sessionsAbortRef = useRef<AbortController | null>(null);
   const messagesAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    currentLessonIdRef.current = lessonId;
+  }, [lessonId]);
+
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
+
+  const setActiveSessionIdSafe = useCallback((nextId: string | null) => {
+    activeSessionIdRef.current = nextId;
+    setActiveSessionId(nextId);
+  }, []);
+
+  const setStatusFilter = useCallback((next: 'active' | 'archived' | 'all') => {
+    skipNextFilterLoadRef.current = false;
+    setStatusFilterState(next);
+  }, []);
 
   const clearError = useCallback(() => setError(null), []);
 
@@ -76,9 +110,13 @@ export function useAiTutor({
   // Load message history for a specific session
   const selectSession = useCallback(
     async (sessionId: string) => {
-      if (!sessionId) return;
-      setActiveSessionId(sessionId);
+      const targetSessionId = sessionId?.trim();
+      const targetLessonId = currentLessonIdRef.current;
+      if (!targetSessionId || !targetLessonId) return;
+
+      setActiveSessionIdSafe(targetSessionId);
       setError(null);
+      setRagStatus(null);
 
       if (messagesAbortRef.current) {
         messagesAbortRef.current.abort();
@@ -89,9 +127,18 @@ export function useAiTutor({
       setIsLoadingMessages(true);
 
       try {
-        const res = await aiTutorService.getSession(sessionId, { limit: 100 }, { signal: controller.signal });
+        const res = await aiTutorService.getSession(
+          targetSessionId,
+          { limit: 100 },
+          { signal: controller.signal }
+        );
 
-        if (currentLessonIdRef.current !== lessonId) return;
+        if (
+          currentLessonIdRef.current !== targetLessonId ||
+          activeSessionIdRef.current !== targetSessionId
+        ) {
+          return;
+        }
 
         if (res.success) {
           // Robust extraction: support top-level res.messages, res.data.messages, or res.data
@@ -110,7 +157,7 @@ export function useAiTutor({
           }
 
           // Ensure messages are sorted chronologically
-          fetchedMessages.sort(
+          fetchedMessages = [...fetchedMessages].sort(
             (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
           );
 
@@ -129,37 +176,45 @@ export function useAiTutor({
 
           if (sessionObj) {
             setSessions((prev) =>
-              prev.map((s) => (s.id === sessionId ? { ...s, ...sessionObj } : s))
+              prev.map((s) => (s.id === targetSessionId ? { ...s, ...sessionObj } : s))
             );
           }
         }
       } catch (err: unknown) {
-        if (currentLessonIdRef.current !== lessonId) return;
+        if (currentLessonIdRef.current !== targetLessonId) return;
         if (err instanceof Error && err.name === 'AbortError') return;
 
-        const msg = err instanceof AppApiError ? err.message : 'Không thể tải lịch sử trò chuyện.';
+        const msg = formatAiTutorError(err, 'Không thể tải lịch sử trò chuyện.');
         setError(msg);
       } finally {
-        if (currentLessonIdRef.current === lessonId) {
+        if (
+          currentLessonIdRef.current === targetLessonId &&
+          messagesAbortRef.current === controller
+        ) {
           setIsLoadingMessages(false);
         }
       }
     },
-    [lessonId]
+    [setActiveSessionIdSafe]
   );
 
-  // Load sessions for current lesson
+  // Load sessions for current lesson (does NOT depend on activeSessionId to avoid reload loops)
   const loadSessions = useCallback(
     async (status: 'active' | 'archived' | 'all' = statusFilter) => {
-      if (!lessonId) {
+      const targetLessonId = lessonId?.trim();
+      if (!targetLessonId) {
         setSessions([]);
-        setActiveSessionId(null);
+        setActiveSessionIdSafe(null);
         setMessages([]);
+        setRagStatus(null);
         return;
       }
 
       if (sessionsAbortRef.current) {
         sessionsAbortRef.current.abort();
+      }
+      if (messagesAbortRef.current) {
+        messagesAbortRef.current.abort();
       }
       const controller = new AbortController();
       sessionsAbortRef.current = controller;
@@ -169,7 +224,7 @@ export function useAiTutor({
 
       try {
         const res = await aiTutorService.listSessions(
-          lessonId,
+          targetLessonId,
           {
             status: status === 'all' ? undefined : status,
             includeArchived: status === 'all' || status === 'archived',
@@ -178,78 +233,128 @@ export function useAiTutor({
           { signal: controller.signal }
         );
 
-        if (currentLessonIdRef.current !== lessonId) return;
+        if (currentLessonIdRef.current !== targetLessonId) return;
 
         if (res.success && Array.isArray(res.data)) {
           setSessions(res.data);
 
-          // Restore or select the most relevant session and fetch its messages immediately
           if (res.data.length > 0) {
+            const currentId = activeSessionIdRef.current;
             const chosen =
-              (activeSessionId && res.data.find((s) => s.id === activeSessionId)) ||
+              (currentId && res.data.find((s) => s.id === currentId)) ||
               res.data.find((s) => s.isActive) ||
               res.data[0];
 
-            setActiveSessionId(chosen.id);
+            setActiveSessionIdSafe(chosen.id);
             void selectSession(chosen.id);
           } else {
-            setActiveSessionId(null);
+            setActiveSessionIdSafe(null);
             setMessages([]);
           }
         }
       } catch (err: unknown) {
-        if (currentLessonIdRef.current !== lessonId) return;
+        if (currentLessonIdRef.current !== targetLessonId) return;
         if (err instanceof Error && err.name === 'AbortError') return;
 
-        const msg = err instanceof AppApiError ? err.message : 'Không thể tải danh sách cuộc trò chuyện.';
+        const msg = formatAiTutorError(err, 'Không thể tải danh sách cuộc trò chuyện.');
         setError(msg);
       } finally {
-        if (currentLessonIdRef.current === lessonId) {
+        if (
+          currentLessonIdRef.current === targetLessonId &&
+          sessionsAbortRef.current === controller
+        ) {
           setIsLoadingSessions(false);
         }
       }
     },
-    [activeSessionId, lessonId, selectSession, statusFilter]
+    [lessonId, selectSession, setActiveSessionIdSafe, statusFilter]
   );
 
-  // Create new session
+  // Create new session (with synchronous in-flight guard to prevent duplicate tabs)
   const createSession = useCallback(
     async (title?: string): Promise<AiTutorSession | null> => {
-      if (!lessonId) return null;
+      const targetLessonId = lessonId?.trim();
+      if (!targetLessonId || isCreatingSessionRef.current || isSendingRef.current) {
+        return null;
+      }
+
+      if (!isEnrolled) {
+        const msg = 'Bạn cần ghi danh vào khóa học để tạo cuộc trò chuyện với AI Tutor.';
+        setError(msg);
+        toast.warning(msg);
+        return null;
+      }
+
+      isCreatingSessionRef.current = true;
       setIsCreatingSession(true);
       setError(null);
 
+      // Abort any in-flight message fetch so it cannot overwrite the brand-new empty session
+      if (messagesAbortRef.current) {
+        messagesAbortRef.current.abort();
+      }
+      setIsLoadingMessages(false);
+
       try {
-        const res = await aiTutorService.createSession(lessonId, { title });
-        if (res.success && res.data) {
+        const trimmedTitle = title?.trim();
+        const res = await aiTutorService.createSession(
+          targetLessonId,
+          trimmedTitle ? { title: trimmedTitle } : undefined
+        );
+
+        if (currentLessonIdRef.current !== targetLessonId) {
+          return null;
+        }
+
+        if (res.success && res.data?.id) {
           const newSession = res.data;
-          setSessions((prev) => [newSession, ...prev]);
-          setActiveSessionId(newSession.id);
+
+          if (statusFilter === 'archived') {
+            skipNextFilterLoadRef.current = true;
+            setStatusFilterState('active');
+            setSessions([newSession]);
+          } else {
+            setSessions((prev) => [newSession, ...prev.filter((s) => s.id !== newSession.id)]);
+          }
+
+          setActiveSessionIdSafe(newSession.id);
           setMessages([]);
           setRagStatus(null);
           toast.success('Đã tạo cuộc trò chuyện mới với AI Tutor!');
           return newSession;
         }
+
+        const fallbackMsg = res.message || 'Không thể tạo cuộc trò chuyện mới.';
+        setError(fallbackMsg);
+        toast.error(fallbackMsg);
         return null;
       } catch (err: unknown) {
-        const msg = err instanceof AppApiError ? err.message : 'Không thể tạo cuộc trò chuyện mới.';
+        if (currentLessonIdRef.current !== targetLessonId) return null;
+        const msg = formatAiTutorError(err, 'Không thể tạo cuộc trò chuyện mới.');
         setError(msg);
         toast.error(msg);
         return null;
       } finally {
+        isCreatingSessionRef.current = false;
         setIsCreatingSession(false);
       }
     },
-    [lessonId]
+    [isEnrolled, lessonId, setActiveSessionIdSafe, statusFilter]
   );
 
   // Send student question
   const sendMessage = useCallback(
     async (content: string): Promise<boolean> => {
       const trimmed = content.trim();
-      if (!trimmed || isSending) return false;
+      if (!trimmed || isSendingRef.current || isCreatingSessionRef.current) return false;
 
-      if (!lessonId) {
+      if (trimmed.length < 2) {
+        toast.warning('Câu hỏi phải chứa ít nhất 2 ký tự.');
+        return false;
+      }
+
+      const targetLessonId = lessonId?.trim();
+      if (!targetLessonId) {
         toast.warning('Vui lòng chọn bài học trước khi đặt câu hỏi.');
         return false;
       }
@@ -259,30 +364,67 @@ export function useAiTutor({
         return false;
       }
 
+      // Guard against sending to a stale/archived session
+      const currentSessionId = activeSessionIdRef.current;
+      const matchedSession = currentSessionId
+        ? sessionsRef.current.find((s) => s.id === currentSessionId && s.lessonId === targetLessonId)
+        : undefined;
+
+      if (matchedSession && !matchedSession.isActive) {
+        const msg = 'Phiên trò chuyện này đã được lưu trữ. Vui lòng tạo cuộc trò chuyện mới hoặc khôi phục phiên.';
+        setError(msg);
+        toast.warning(msg);
+        return false;
+      }
+
+      isSendingRef.current = true;
       setIsSending(true);
       setError(null);
       setRagStatus(null);
 
-      let targetSessionId = activeSessionId;
+      // Cancel any pending session-history fetch so it cannot clobber the optimistic message
+      if (messagesAbortRef.current) {
+        messagesAbortRef.current.abort();
+      }
+      setIsLoadingMessages(false);
 
-      // 1. If no active session exists, create one on the fly first
+      let targetSessionId = matchedSession?.id ?? null;
+
+      // 1. If no active session exists for this lesson, create one on the fly first
       if (!targetSessionId) {
+        isCreatingSessionRef.current = true;
+        setIsCreatingSession(true);
         try {
           const autoTitle = trimmed.length > 40 ? `${trimmed.substring(0, 37)}...` : trimmed;
-          const created = await aiTutorService.createSession(lessonId, { title: autoTitle });
-          if (created.success && created.data) {
+          const created = await aiTutorService.createSession(targetLessonId, { title: autoTitle });
+
+          if (currentLessonIdRef.current !== targetLessonId) {
+            return false;
+          }
+
+          if (created.success && created.data?.id) {
             targetSessionId = created.data.id;
-            setSessions((prev) => [created.data, ...prev]);
-            setActiveSessionId(created.data.id);
+            if (statusFilter === 'archived') {
+              skipNextFilterLoadRef.current = true;
+              setStatusFilterState('active');
+              setSessions([created.data]);
+            } else {
+              setSessions((prev) => [created.data, ...prev.filter((s) => s.id !== created.data.id)]);
+            }
+            setActiveSessionIdSafe(created.data.id);
           } else {
-            throw new Error('Không thể khởi tạo phiên trò chuyện cho câu hỏi này.');
+            throw new Error(created.message || 'Không thể khởi tạo phiên trò chuyện cho câu hỏi này.');
           }
         } catch (sessionErr: unknown) {
-          setIsSending(false);
-          const msg = sessionErr instanceof Error ? sessionErr.message : 'Lỗi khởi tạo phiên.';
-          setError(msg);
-          toast.error(msg);
+          if (currentLessonIdRef.current === targetLessonId) {
+            const msg = formatAiTutorError(sessionErr, 'Lỗi khởi tạo phiên trò chuyện.');
+            setError(msg);
+            toast.error(msg);
+          }
           return false;
+        } finally {
+          isCreatingSessionRef.current = false;
+          setIsCreatingSession(false);
         }
       }
 
@@ -302,23 +444,30 @@ export function useAiTutor({
       try {
         const res = await aiTutorService.sendMessage(targetSessionId, { content: trimmed });
 
+        if (currentLessonIdRef.current !== targetLessonId) {
+          return false;
+        }
+
         if (res.success && res.data) {
           const { userMessage, assistantMessage, ragStatus: status } = res.data;
 
-          setRagStatus(status);
+          if (activeSessionIdRef.current === targetSessionId) {
+            setRagStatus(status);
+            setMessages((prev) => {
+              const filtered = prev.filter((m) => m.id !== tempUserMsgId);
+              return [...filtered, userMessage, assistantMessage];
+            });
+          }
 
-          // Replace optimistic message and append assistant message
-          setMessages((prev) => {
-            const filtered = prev.filter((m) => m.id !== tempUserMsgId);
-            return [...filtered, userMessage, assistantMessage];
-          });
-
-          // Update session message count & updatedAt in local sessions list
+          // Update session message count, auto-title (if default), & updatedAt in local sessions list
           setSessions((prev) =>
             prev.map((s) => {
               if (s.id === targetSessionId) {
+                const isDefaultTitle = s.title === 'Cuộc trò chuyện mới' || s.title === 'New Chat';
+                const autoTitle = trimmed.length > 50 ? `${trimmed.slice(0, 50).trim()}...` : trimmed;
                 return {
                   ...s,
+                  title: isDefaultTitle ? autoTitle : s.title,
                   updatedAt: assistantMessage.createdAt || new Date().toISOString(),
                   _count: {
                     messages: (s._count?.messages || 0) + 2,
@@ -332,26 +481,27 @@ export function useAiTutor({
           return true;
         }
 
-        throw new Error('Không nhận được phản hồi từ AI Tutor.');
+        throw new Error(res.message || 'Không nhận được phản hồi từ AI Tutor.');
       } catch (err: unknown) {
-        // Rollback optimistic message on failure
-        setMessages((prev) => prev.filter((m) => m.id !== tempUserMsgId));
-
-        let msg = 'Có lỗi xảy ra khi gửi câu hỏi đến AI Tutor.';
-        if (err instanceof AppApiError) {
-          msg = err.message;
-        } else if (err instanceof Error) {
-          msg = err.message;
+        if (currentLessonIdRef.current !== targetLessonId) {
+          return false;
         }
 
+        // Rollback optimistic message on failure
+        if (activeSessionIdRef.current === targetSessionId) {
+          setMessages((prev) => prev.filter((m) => m.id !== tempUserMsgId));
+        }
+
+        const msg = formatAiTutorError(err, 'Có lỗi xảy ra khi gửi câu hỏi đến AI Tutor.');
         setError(msg);
         toast.error(msg);
         return false;
       } finally {
+        isSendingRef.current = false;
         setIsSending(false);
       }
     },
-    [activeSessionId, isEnrolled, isSending, lessonId]
+    [isEnrolled, lessonId, setActiveSessionIdSafe, statusFilter]
   );
 
   // Rename session
@@ -371,7 +521,7 @@ export function useAiTutor({
         }
         return false;
       } catch (err: unknown) {
-        const msg = err instanceof AppApiError ? err.message : 'Đổi tên thất bại.';
+        const msg = formatAiTutorError(err, 'Đổi tên thất bại.');
         toast.error(msg);
         return false;
       }
@@ -386,34 +536,33 @@ export function useAiTutor({
         const res = await aiTutorService.deleteSession(sessionId, { permanent: false });
         if (res.success) {
           toast.success('Đã lưu trữ cuộc trò chuyện.');
-          // Update local status or remove from active list
-          setSessions((prev) =>
-            prev.map((s) => (s.id === sessionId ? { ...s, isActive: false } : s))
-          );
 
-          // If current session was archived and viewing active only, switch to another
-          if (activeSessionId === sessionId) {
-            setSessions((currentSessions) => {
-              const remaining = currentSessions.filter((s) => s.id !== sessionId && s.isActive);
-              if (remaining.length > 0) {
-                setActiveSessionId(remaining[0].id);
-              } else {
-                setActiveSessionId(null);
-                setMessages([]);
-              }
-              return currentSessions;
-            });
+          const updatedList = sessionsRef.current
+            .map((s) => (s.id === sessionId ? { ...s, isActive: false } : s))
+            .filter((s) => (statusFilter === 'active' ? s.isActive : true));
+
+          setSessions(updatedList);
+
+          if (activeSessionIdRef.current === sessionId) {
+            const nextSession = updatedList.find((s) => s.isActive) || updatedList[0];
+            if (nextSession) {
+              void selectSession(nextSession.id);
+            } else {
+              setActiveSessionIdSafe(null);
+              setMessages([]);
+              setRagStatus(null);
+            }
           }
           return true;
         }
         return false;
       } catch (err: unknown) {
-        const msg = err instanceof AppApiError ? err.message : 'Lưu trữ thất bại.';
+        const msg = formatAiTutorError(err, 'Lưu trữ thất bại.');
         toast.error(msg);
         return false;
       }
     },
-    [activeSessionId]
+    [selectSession, setActiveSessionIdSafe, statusFilter]
   );
 
   // Unarchive session
@@ -430,7 +579,7 @@ export function useAiTutor({
         }
         return false;
       } catch (err: unknown) {
-        const msg = err instanceof AppApiError ? err.message : 'Khôi phục thất bại.';
+        const msg = formatAiTutorError(err, 'Khôi phục thất bại.');
         toast.error(msg);
         return false;
       }
@@ -445,73 +594,71 @@ export function useAiTutor({
         const res = await aiTutorService.deleteSession(sessionId, { permanent });
         if (res.success) {
           toast.success('Đã xóa vĩnh viễn cuộc trò chuyện.');
-          setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+          const remaining = sessionsRef.current.filter((s) => s.id !== sessionId);
+          setSessions(remaining);
 
-          if (activeSessionId === sessionId) {
-            setSessions((currentSessions) => {
-              const remaining = currentSessions.filter((s) => s.id !== sessionId);
-              if (remaining.length > 0) {
-                setActiveSessionId(remaining[0].id);
-              } else {
-                setActiveSessionId(null);
-                setMessages([]);
-              }
-              return currentSessions;
-            });
+          if (activeSessionIdRef.current === sessionId) {
+            const nextSession = remaining.find((s) => s.isActive) || remaining[0];
+            if (nextSession) {
+              void selectSession(nextSession.id);
+            } else {
+              setActiveSessionIdSafe(null);
+              setMessages([]);
+              setRagStatus(null);
+            }
           }
           return true;
         }
         return false;
       } catch (err: unknown) {
-        const msg = err instanceof AppApiError ? err.message : 'Xóa thất bại.';
+        const msg = formatAiTutorError(err, 'Xóa thất bại.');
         toast.error(msg);
         return false;
       }
     },
-    [activeSessionId]
+    [selectSession, setActiveSessionIdSafe]
   );
 
-  // Initial load when lessonId or statusFilter changes
+  // Track previous lessonId to reset state cleanly across lesson switches
+  const prevLessonIdRef = useRef<string | undefined>(lessonId);
+
+  // Initial load when lessonId, autoLoad, or statusFilter changes
   useEffect(() => {
-    let isCancelled = false;
-    if (autoLoad && lessonId) {
-      queueMicrotask(() => {
-        if (!isCancelled) {
-          void loadSessions(statusFilter);
-        }
-      });
-    } else {
-      queueMicrotask(() => {
-        if (!isCancelled) {
-          setSessions([]);
-          setActiveSessionId(null);
-          setMessages([]);
-        }
-      });
+    if (skipNextFilterLoadRef.current) {
+      skipNextFilterLoadRef.current = false;
+      return;
     }
+
+    const lessonChanged = prevLessonIdRef.current !== lessonId;
+    prevLessonIdRef.current = lessonId;
+
+    let isCancelled = false;
+    queueMicrotask(() => {
+      if (isCancelled) return;
+      if (lessonChanged) {
+        setSessions([]);
+        setActiveSessionIdSafe(null);
+        setMessages([]);
+        setRagStatus(null);
+        setError(null);
+      }
+
+      if (autoLoad && lessonId) {
+        void loadSessions(statusFilter);
+      } else if (!lessonChanged) {
+        setSessions([]);
+        setActiveSessionIdSafe(null);
+        setMessages([]);
+        setRagStatus(null);
+      }
+    });
 
     return () => {
       isCancelled = true;
       if (sessionsAbortRef.current) sessionsAbortRef.current.abort();
       if (messagesAbortRef.current) messagesAbortRef.current.abort();
     };
-  }, [autoLoad, lessonId, loadSessions, statusFilter]);
-
-  // When activeSessionId changes, fetch messages
-  useEffect(() => {
-    let isCancelled = false;
-    if (activeSessionId) {
-      queueMicrotask(() => {
-        if (!isCancelled) {
-          void selectSession(activeSessionId);
-        }
-      });
-    }
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [activeSessionId, selectSession]);
+  }, [autoLoad, lessonId, loadSessions, setActiveSessionIdSafe, statusFilter]);
 
   return {
     sessions,

@@ -27,9 +27,20 @@ export const aiTutorService = {
     payload?: CreateSessionPayload,
     options?: { signal?: AbortSignal }
   ): Promise<CreateSessionResponse> {
+    const trimmedLessonId = lessonId?.trim();
+    if (!trimmedLessonId) {
+      throw new Error('Thiếu mã bài học để tạo cuộc trò chuyện mới.');
+    }
+
+    const body: CreateSessionPayload = {};
+    const trimmedTitle = payload?.title?.trim();
+    if (trimmedTitle) {
+      body.title = trimmedTitle;
+    }
+
     return apiClient.post<CreateSessionResponse>(
-      `/api/v1/ai-tutor/lessons/${encodeURIComponent(lessonId)}/sessions`,
-      payload || {},
+      `/api/v1/ai-tutor/lessons/${encodeURIComponent(trimmedLessonId)}/sessions`,
+      body,
       { signal: options?.signal }
     );
   },
@@ -89,8 +100,13 @@ export const aiTutorService = {
     payload: SendMessagePayload,
     options?: { signal?: AbortSignal }
   ): Promise<SendMessageResponse> {
+    const trimmedSessionId = sessionId?.trim();
+    if (!trimmedSessionId) {
+      throw new Error('Thiếu mã phiên trò chuyện. Vui lòng tạo hoặc chọn phiên hội thoại.');
+    }
+
     return apiClient.post<SendMessageResponse>(
-      `/api/v1/ai-tutor/sessions/${encodeURIComponent(sessionId)}/messages`,
+      `/api/v1/ai-tutor/sessions/${encodeURIComponent(trimmedSessionId)}/messages`,
       {
         content: payload.content.trim(),
       },

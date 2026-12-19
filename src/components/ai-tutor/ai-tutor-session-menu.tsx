@@ -157,7 +157,7 @@ export function AiTutorSessionMenu({
         <button
           type="button"
           onClick={onCreateSession}
-          disabled={isCreating}
+          disabled={isCreating || isLoading}
           className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-medium transition shadow-sm disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
           title="Tạo cuộc trò chuyện mới"
         >
@@ -181,9 +181,12 @@ export function AiTutorSessionMenu({
               </span>
               <button
                 type="button"
-                onClick={onCreateSession}
-                disabled={isCreating}
-                className="text-xs font-medium text-purple-600 dark:text-purple-400 hover:text-purple-700 flex items-center gap-1"
+                onClick={() => {
+                  onCreateSession();
+                  setIsOpen(false);
+                }}
+                disabled={isCreating || isLoading}
+                className="text-xs font-medium text-purple-600 dark:text-purple-400 hover:text-purple-700 flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Plus className="w-3.5 h-3.5" /> Tạo phiên mới
               </button>

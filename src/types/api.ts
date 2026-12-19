@@ -22,12 +22,16 @@ export interface ApiResponse<T = unknown> {
 export interface AppApiErrorPayload {
   statusCode: number;
   message: string;
+  errorCode?: string;
+  stage?: string;
   validationErrors?: Record<string, string>;
   raw?: unknown;
 }
 
 export class AppApiError extends Error {
   public statusCode: number;
+  public errorCode?: string;
+  public stage?: string;
   public validationErrors?: Record<string, string>;
   public raw?: unknown;
 
@@ -35,6 +39,8 @@ export class AppApiError extends Error {
     super(payload.message);
     this.name = 'AppApiError';
     this.statusCode = payload.statusCode;
+    this.errorCode = payload.errorCode;
+    this.stage = payload.stage;
     this.validationErrors = payload.validationErrors;
     this.raw = payload.raw;
   }

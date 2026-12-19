@@ -47,25 +47,34 @@ function normalizeErrorMessage(msg: string): string {
 /**
  * Extracts a normalized error message from any Backend TMDEMY error response format.
  */
-function extractErrorMessage(data: unknown, status: number): { message: string; validationErrors?: Record<string, string> } {
+function extractErrorMessage(
+  data: unknown,
+  status: number
+): { message: string; errorCode?: string; stage?: string; validationErrors?: Record<string, string> } {
   if (data && typeof data === 'object') {
     const record = data as Record<string, unknown>;
+    const errorCode = typeof record.errorCode === 'string' ? record.errorCode : undefined;
+    const stage = typeof record.stage === 'string' ? record.stage : undefined;
 
     // Case 1: express-validator format -> { errors: { field: "message" } }
     if (record.errors && typeof record.errors === 'object' && !Array.isArray(record.errors)) {
       const validationErrors = record.errors as Record<string, string>;
       const firstMsg = Object.values(validationErrors)[0] || 'Dữ liệu không hợp lệ';
-      return { message: normalizeErrorMessage(firstMsg), validationErrors };
+      return { message: normalizeErrorMessage(firstMsg), errorCode, stage, validationErrors };
     }
 
-    // Case 2: middleware format -> { error: "jwt expired" | "Access Token is missing!" }
-    if (typeof record.error === 'string' && record.error.trim()) {
-      return { message: normalizeErrorMessage(record.error) };
-    }
-
-    // Case 3: controller format -> { message: "Incorrect password" | "User not found" }
+    // Case 2: controller/pipeline format -> { message: "..." }
     if (typeof record.message === 'string' && record.message.trim()) {
-      return { message: normalizeErrorMessage(record.message) };
+      return { message: normalizeErrorMessage(record.message), errorCode, stage };
+    }
+
+    // Case 3: middleware format -> { error: "jwt expired" | "Access Token is missing!" }
+    if (typeof record.error === 'string' && record.error.trim()) {
+      return { message: normalizeErrorMessage(record.error), errorCode, stage };
+    }
+
+    if (errorCode || stage) {
+      return { message: `Yêu cầu thất bại với mã lỗi HTTP ${status}`, errorCode, stage };
     }
   }
 
@@ -244,10 +253,12 @@ export async function apiRequest<T = unknown>(
 
   // Handle HTTP errors
   if (!res.ok) {
-    const { message, validationErrors } = extractErrorMessage(responseData, res.status);
+    const { message, errorCode, stage, validationErrors } = extractErrorMessage(responseData, res.status);
     throw new AppApiError({
       statusCode: res.status,
       message,
+      errorCode,
+      stage,
       validationErrors,
       raw: responseData,
     });

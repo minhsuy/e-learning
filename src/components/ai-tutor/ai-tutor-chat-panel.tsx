@@ -51,6 +51,7 @@ export function AiTutorChatPanel({
   const {
     sessions,
     activeSessionId,
+    activeSession,
     messages,
     isLoadingSessions,
     isLoadingMessages,
@@ -70,8 +71,12 @@ export function AiTutorChatPanel({
     clearError,
   } = useAiTutor({
     lessonId,
+    isEnrolled,
     autoLoad: isEnrolled,
   });
+
+  const isActiveSessionArchived = Boolean(activeSession && !activeSession.isActive);
+  const isComposerBusy = isSending || isCreatingSession || isLoadingSessions;
 
   // Auto scroll to bottom
   const scrollToBottom = useCallback((smooth = true) => {
@@ -107,7 +112,7 @@ export function AiTutorChatPanel({
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = inputText.trim();
-    if (!trimmed || isSending || !isEnrolled) return;
+    if (!trimmed || isComposerBusy || !isEnrolled || isActiveSessionArchived) return;
 
     setInputText('');
     if (textareaRef.current) {
@@ -340,12 +345,32 @@ export function AiTutorChatPanel({
         </button>
       )}
 
+      {/* Archived Session Notice */}
+      {isActiveSessionArchived && (
+        <div className="px-4 py-2 bg-gray-50 dark:bg-gray-800/80 border-t border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Info className="w-4 h-4 shrink-0 text-gray-500" />
+            <span className="leading-snug">
+              Phiên hội thoại này đang ở trạng thái lưu trữ. Tạo phiên mới để tiếp tục đặt câu hỏi.
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={isCreatingSession}
+            onClick={() => void createSession()}
+            className="text-purple-600 hover:text-purple-700 dark:text-purple-400 text-xs font-semibold underline shrink-0 disabled:opacity-50"
+          >
+            Tạo mới
+          </button>
+        </div>
+      )}
+
       {/* Global Error Banner */}
       {error && (
-        <div className="px-4 py-2 bg-red-50 dark:bg-red-950/30 border-t border-red-200 dark:border-red-900/40 text-red-700 dark:text-red-300 text-xs flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 text-red-500" />
-            <span className="truncate">{error}</span>
+        <div className="px-4 py-2 bg-red-50 dark:bg-red-950/30 border-t border-red-200 dark:border-red-900/40 text-red-700 dark:text-red-300 text-xs flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-red-500 mt-0.5" />
+            <span className="break-words leading-snug">{error}</span>
           </div>
           <button
             type="button"
@@ -365,14 +390,18 @@ export function AiTutorChatPanel({
               ref={textareaRef}
               rows={1}
               value={inputText}
-              disabled={!isEnrolled || isSending}
+              disabled={!isEnrolled || isComposerBusy || isActiveSessionArchived}
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={handleKeyDown}
               maxLength={2000}
               placeholder={
-                isEnrolled
-                  ? 'Hỏi AI Tutor về bài học... (Nhấn Enter để gửi)'
-                  : 'Đăng ký khóa học để đặt câu hỏi cho AI Tutor'
+                !isEnrolled
+                  ? 'Đăng ký khóa học để đặt câu hỏi cho AI Tutor'
+                  : isActiveSessionArchived
+                  ? 'Phiên đã lưu trữ — hãy tạo cuộc trò chuyện mới'
+                  : isCreatingSession
+                  ? 'Đang khởi tạo cuộc trò chuyện mới...'
+                  : 'Hỏi AI Tutor về bài học... (Nhấn Enter để gửi)'
               }
               className="flex-1 max-h-32 bg-transparent text-xs text-gray-800 dark:text-gray-100 placeholder-gray-400 resize-none focus:outline-none px-1.5 py-1 disabled:opacity-50"
             />
@@ -385,11 +414,11 @@ export function AiTutorChatPanel({
               )}
               <button
                 type="submit"
-                disabled={!isEnrolled || isSending || !inputText.trim()}
+                disabled={!isEnrolled || isComposerBusy || isActiveSessionArchived || inputText.trim().length < 2}
                 className="w-8 h-8 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white flex items-center justify-center transition shadow-sm disabled:cursor-not-allowed"
                 title="Gửi câu hỏi"
               >
-                {isSending ? (
+                {isSending || isCreatingSession ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <Send className="w-4 h-4" />
