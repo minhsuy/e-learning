@@ -24,7 +24,6 @@ import {
   Heart,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
-import { RouteGuard } from '@/components/auth/route-guard';
 import { useAuth } from '@/hooks/use-auth';
 import { userService } from '@/services/user.service';
 import { enrollmentService } from '@/services/enrollment.service';
@@ -68,7 +67,7 @@ function getInitials(name?: string): string {
   return clean.slice(0, 2).toUpperCase();
 }
 
-export default function ProfilePage() {
+function ProfileContent() {
   const { user: authUser, refreshUser } = useAuth();
   const [profile, setProfile] = useState<UserProfile | null>(authUser);
   const [isLoadingProfile, setIsLoadingProfile] = useState<boolean>(!authUser);
@@ -204,9 +203,8 @@ export default function ProfilePage() {
   };
 
   return (
-    <RouteGuard requireAuth>
-      <AppShell>
-        <div className="max-w-[1360px] mx-auto w-full px-4 md:px-8 py-8 flex flex-col gap-8">
+    <>
+      <div className="max-w-[1360px] mx-auto w-full px-4 md:px-8 py-8 flex flex-col gap-8">
           {/* Breadcrumb & Top Context */}
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div className="flex flex-col gap-1">
@@ -855,7 +853,116 @@ export default function ProfilePage() {
             onSuccess={handleProfileUpdated}
           />
         )}
-      </AppShell>
-    </RouteGuard>
+    </>
+  );
+}
+
+function ProfileGuestPrompt() {
+  return (
+    <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col gap-6">
+      {/* Breadcrumb & Page Title */}
+      <section className="flex flex-col gap-2">
+        <nav className="flex items-center gap-2 text-xs font-medium text-[#635a72] dark:text-[#b4a9c7]">
+          <Link href="/" className="hover:text-[#7240b8] transition-colors flex items-center gap-1">
+            <span className="material-symbols-outlined text-[16px]">home</span>
+            <span>Trang chủ</span>
+          </Link>
+          <span className="text-[#cdc3d4] dark:text-[#4b4359]">/</span>
+          <span className="text-[#1c192c] dark:text-[#f4eeff] font-semibold">Hồ sơ cá nhân</span>
+        </nav>
+
+        <div>
+          <h1 className="font-heading font-extrabold text-2xl lg:text-3xl text-[#1c192c] dark:text-[#f4eeff] tracking-tight">
+            Hồ sơ cá nhân
+          </h1>
+          <p className="text-sm text-[#635a72] dark:text-[#b4a9c7] mt-1">
+            Xem thông tin tài khoản, tiến độ khóa học và chuỗi ngày học tập của bạn tại TMdemy.
+          </p>
+        </div>
+      </section>
+
+      {/* Guest Login Prompt Card */}
+      <div className="p-8 md:p-12 text-center rounded-2xl bg-white dark:bg-[#1d1926] border border-[#f1ebff] dark:border-[#2f2742] shadow-xs flex flex-col items-center justify-center gap-5">
+        <div className="relative">
+          <div className="w-16 h-16 rounded-2xl bg-[#f7f1ff] dark:bg-[#282136] border border-[#e6dffa] dark:border-[#3d3252] flex items-center justify-center text-[#7240b8] dark:text-[#a87ffb] shadow-2xs">
+            <UserIcon className="w-8 h-8" />
+          </div>
+          <span className="absolute -bottom-1.5 -right-1.5 w-7 h-7 rounded-full bg-[#7240b8] text-white flex items-center justify-center ring-4 ring-white dark:ring-[#1d1926] shadow-xs">
+            <span className="material-symbols-outlined text-[15px]">lock</span>
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-1.5 max-w-md">
+          <h2 className="font-heading font-bold text-lg md:text-xl text-[#1c192c] dark:text-[#f4eeff]">
+            Hãy đăng nhập để xem hồ sơ cá nhân của bạn
+          </h2>
+          <p className="text-xs md:text-sm text-[#635a72] dark:text-[#b4a9c7] leading-relaxed">
+            Đăng nhập tài khoản TMdemy để quản lý thông tin cá nhân, bảo mật tài khoản, theo dõi
+            lịch sử chuỗi học 30 ngày và tiến độ các khóa học đã ghi danh.
+          </p>
+        </div>
+
+        {/* Highlights */}
+        <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-semibold text-[#5b27a1] dark:text-[#d6c4ff]">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f7f1ff] dark:bg-[#282136] border border-[#ebe5ff] dark:border-[#352e43]">
+            <span className="material-symbols-outlined text-[14px]">manage_accounts</span>
+            <span>Thông tin &amp; bảo mật tài khoản</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f7f1ff] dark:bg-[#282136] border border-[#ebe5ff] dark:border-[#352e43]">
+            <span className="material-symbols-outlined text-[14px]">local_fire_department</span>
+            <span>Lịch sử chuỗi học 30 ngày</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f7f1ff] dark:bg-[#282136] border border-[#ebe5ff] dark:border-[#352e43]">
+            <span className="material-symbols-outlined text-[14px]">school</span>
+            <span>Tiến độ khóa học đã đăng ký</span>
+          </span>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+          <Link
+            href="/login?redirect=%2Fprofile"
+            className="px-6 py-2.5 rounded-xl bg-[#7240b8] hover:bg-[#5f339c] text-white text-sm font-bold shadow-md shadow-[#7240b8]/20 transition-all flex items-center gap-2 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[18px]">login</span>
+            <span>Đăng nhập ngay</span>
+          </Link>
+          <Link
+            href="/register"
+            className="px-5 py-2.5 rounded-xl border border-[#e6dffa] dark:border-[#352e43] hover:bg-[#f7f1ff] dark:hover:bg-[#282136] text-[#1c192c] dark:text-[#f4eeff] text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[18px]">person_add</span>
+            <span>Đăng ký tài khoản</span>
+          </Link>
+          <Link
+            href="/courses"
+            className="px-5 py-2.5 rounded-xl border border-transparent hover:bg-[#f7f1ff] dark:hover:bg-[#282136] text-[#635a72] dark:text-[#b4a9c7] text-sm font-semibold transition-all flex items-center gap-1.5 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[18px]">explore</span>
+            <span>Khám phá khóa học</span>
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function ProfilePage() {
+  const { isLoading, isAuthenticated, isLocked, user } = useAuth();
+  const isAccountBlocked = isLocked || Boolean(user && user.status?.toUpperCase() === 'INACTIVE');
+
+  return (
+    <AppShell>
+      {isLoading ? (
+        <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3 text-[#635a72] dark:text-[#b4a9c7]">
+          <div className="w-8 h-8 border-3 border-[#7240b8] border-t-transparent rounded-full animate-spin" />
+          <p className="text-sm font-medium">Đang kiểm tra trạng thái đăng nhập...</p>
+        </div>
+      ) : isAccountBlocked ? null : !isAuthenticated ? (
+        <ProfileGuestPrompt />
+      ) : (
+        <ProfileContent />
+      )}
+    </AppShell>
   );
 }

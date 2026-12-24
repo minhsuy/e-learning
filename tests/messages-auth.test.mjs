@@ -232,3 +232,103 @@ test('4. /messages authenticated user renders chat workspace with SSR-safe useSo
   assert.ok(html.includes('Chọn cuộc trò chuyện để bắt đầu'));
   assert.ok(html.includes('volume_up'));
 });
+
+test('5. /profile unauthenticated guest renders login prompt UI with /login?redirect=%2Fprofile and zero API calls', () => {
+  let apiCalls = 0;
+
+  const load = loader({
+    'next/link': {
+      __esModule: true,
+      default: ({ href, children, ...rest }) =>
+        React.createElement('a', { href, ...rest }, children),
+    },
+    '@/components/layout/app-shell': {
+      AppShell: ({ children }) => React.createElement('div', null, children),
+    },
+    '@/hooks/use-auth': {
+      useAuth: () => ({
+        user: null,
+        status: 'unauthenticated',
+        isLoading: false,
+        isAuthenticated: false,
+        isLocked: false,
+        refreshUser: async () => null,
+      }),
+    },
+    '@/services/user.service': {
+      userService: {
+        getMe: async () => {
+          apiCalls += 1;
+          return null;
+        },
+      },
+    },
+    '@/services/enrollment.service': {
+      enrollmentService: {
+        getMyEnrollments: async () => {
+          apiCalls += 1;
+          return { success: true, data: [] };
+        },
+      },
+    },
+    '@/components/profile/edit-profile-modal': {
+      EditProfileModal: () => null,
+    },
+    '@/components/profile/account-security-card': {
+      AccountSecurityCard: () => null,
+    },
+    '@/components/gamification/streak-calendar-card': {
+      ProfileStreakCalendarSection: () => {
+        throw new Error('ProfileStreakCalendarSection must NOT mount when unauthenticated');
+      },
+    },
+  });
+
+  const { default: ProfilePage } = load('@/app/profile/page');
+  const html = renderToStaticMarkup(React.createElement(ProfilePage));
+
+  assert.equal(apiCalls, 0);
+  assert.ok(html.includes('Hãy đăng nhập để xem hồ sơ cá nhân của bạn'));
+  assert.ok(html.includes('Đăng nhập ngay'));
+  assert.ok(html.includes('/login?redirect=%2Fprofile'));
+  assert.ok(html.includes('/register'));
+});
+
+test('6. /profile loading auth state renders spinner without mounting ProfileContent', () => {
+  const load = loader({
+    'next/link': {
+      __esModule: true,
+      default: ({ href, children, ...rest }) =>
+        React.createElement('a', { href, ...rest }, children),
+    },
+    '@/components/layout/app-shell': {
+      AppShell: ({ children }) => React.createElement('div', null, children),
+    },
+    '@/hooks/use-auth': {
+      useAuth: () => ({
+        user: null,
+        status: 'loading',
+        isLoading: true,
+        isAuthenticated: false,
+        isLocked: false,
+        refreshUser: async () => null,
+      }),
+    },
+    '@/components/profile/edit-profile-modal': {
+      EditProfileModal: () => null,
+    },
+    '@/components/profile/account-security-card': {
+      AccountSecurityCard: () => null,
+    },
+    '@/components/gamification/streak-calendar-card': {
+      ProfileStreakCalendarSection: () => {
+        throw new Error('ProfileStreakCalendarSection must NOT mount while auth is loading');
+      },
+    },
+  });
+
+  const { default: ProfilePage } = load('@/app/profile/page');
+  const html = renderToStaticMarkup(React.createElement(ProfilePage));
+
+  assert.ok(html.includes('Đang kiểm tra trạng thái đăng nhập...'));
+});
