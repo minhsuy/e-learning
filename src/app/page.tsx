@@ -1,20 +1,37 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/app-shell';
-import { mockDashboardData } from '@/data/mock-dashboard';
 import { useAuth } from '@/hooks/use-auth';
-import { getRankBadgeConfig } from '@/hooks/use-gamification';
 import { useGamification } from '@/contexts/gamification-context';
 import { StreakWeeklyCard } from '@/components/gamification/streak-weekly-card';
 import { getStreakStatusCopy } from '@/types/gamification';
 import { enrollmentService } from '@/services/enrollment.service';
 import { progressService } from '@/services/progress.service';
-import { PersonalizedRecommendationsSection } from '@/components/home/personalized-recommendations-section';
-import { LearningPathDashboardCard } from '@/components/home/learning-path-dashboard-card';
+import { categoryService } from '@/services/category.service';
+import { courseService } from '@/services/course.service';
+import { PublicTeacherItem, userService } from '@/services/user.service';
 import { ApiEnrollmentItem } from '@/types/enrollment';
 import { ApiCourseProgressData } from '@/types/progress';
+import { ApiCategoryItem } from '@/types/category';
+import { Course, DEFAULT_COURSE_THUMBNAIL, GetCoursesParams, mapApiCourseToCourse } from '@/types/course';
+import { LearningPathDashboardCard } from '@/components/home/learning-path-dashboard-card';
+import { PersonalizedRecommendationsSection } from '@/components/home/personalized-recommendations-section';
+import { SectionErrorBoundary } from '@/components/home/section-error-boundary';
+import { HeroActiveCourseSummary, HomeHeroSection } from '@/components/home/home-hero-section';
+import {
+  ContinueLearningCourseItem,
+  HomeContinueLearningStrip,
+} from '@/components/home/home-continue-learning-strip';
+import { HomeCategoryGrid } from '@/components/home/home-category-grid';
+import {
+  HomeCourseTab,
+  HomeFeaturedCoursesGrid,
+  HomeFreeCoursesStrip,
+} from '@/components/home/home-featured-courses-grid';
+import { HomeTeachersSection } from '@/components/home/home-teachers-section';
+import { HomeAiCapabilitiesStrip, HomeFooter } from '@/components/home/home-ai-capabilities-strip';
 
 export default function HomePage() {
   const { user, isLoading: isAuthLoading } = useAuth();
@@ -22,36 +39,271 @@ export default function HomePage() {
     xpSummary,
     streak,
     position,
-    hasStudiedToday,
-    progressPercent,
     isLoading: isGamificationLoading,
   } = useGamification();
+
+  const isAuthenticated = Boolean(user);
   const streakCopy = getStreakStatusCopy(streak);
 
+  // Real Categories State (GET /api/categories/?limit=12)
+  const [categories, setCategories] = useState<ApiCategoryItem[]>([]);
+  const [totalCategoriesCount, setTotalCategoriesCount] = useState<number | null>(null);
+  const [isLoadingCategories, setIsLoadingCategories] = useState(true);
+  const [categoriesError, setCategoriesError] = useState<string | null>(null);
+  const [categoriesReloadKey, setCategoriesReloadKey] = useState(0);
+
+  // Real Featured / Newest / Free Courses State (GET /api/courses/)
+  const [activeCourseTab, setActiveCourseTab] = useState<HomeCourseTab>('popular');
+  const [featuredCourses, setFeaturedCourses] = useState<Course[]>([]);
+  const [totalCoursesCount, setTotalCoursesCount] = useState<number | null>(null);
+  const [isLoadingFeatured, setIsLoadingFeatured] = useState(true);
+  const [featuredError, setFeaturedError] = useState<string | null>(null);
+  const [featuredReloadKey, setFeaturedReloadKey] = useState(0);
+
+  // Real Public Teachers State (GET /api/users/teachers)
+  const [teachers, setTeachers] = useState<PublicTeacherItem[]>([]);
+  const [totalTeachersCount, setTotalTeachersCount] = useState<number | null>(null);
+  const [isLoadingTeachers, setIsLoadingTeachers] = useState(true);
+  const [teachersError, setTeachersError] = useState<string | null>(null);
+  const [teachersReloadKey, setTeachersReloadKey] = useState(0);
+
+  // Real Free Courses Strip for Guests (GET /api/courses/?type=free&limit=4)
+  const [freeCourses, setFreeCourses] = useState<Course[]>([]);
+  const [isLoadingFreeCourses, setIsLoadingFreeCourses] = useState(false);
+
+  // Real Authenticated Enrollments & Progress State
   const [realEnrollments, setRealEnrollments] = useState<ApiEnrollmentItem[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, ApiCourseProgressData>>({});
   const [isLoadingEnrollments, setIsLoadingEnrollments] = useState(false);
+  const [enrollmentsError, setEnrollmentsError] = useState<string | null>(null);
+  const [enrollmentsReloadKey, setEnrollmentsReloadKey] = useState(0);
 
+  // 1. Fetch real categories from GET /api/categories/
   useEffect(() => {
     let isCurrent = true;
     const controller = new AbortController();
 
-    async function fetchEnrollments() {
+    async function loadCategories() {
+      await Promise.resolve();
+      if (!isCurrent) return;
+      setIsLoadingCategories(true);
+      setCategoriesError(null);
+
+      try {
+        const res = await categoryService.getCategories(
+          { limit: 12 },
+          { signal: controller.signal }
+        );
+        if (!isCurrent) return;
+
+        if (res.success && res.data?.categories) {
+          setCategories(res.data.categories);
+          const total =
+            typeof res.data.pagination?.total === 'number'
+              ? res.data.pagination.total
+              : res.data.categories.length;
+          setTotalCategoriesCount(total);
+        } else {
+          setCategories([]);
+          setTotalCategoriesCount(0);
+        }
+      } catch (err: unknown) {
+        if (!isCurrent) return;
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setCategoriesError(
+          err instanceof Error ? err.message : 'Không thể tải danh mục khóa học.'
+        );
+      } finally {
+        if (isCurrent) setIsLoadingCategories(false);
+      }
+    }
+
+    void loadCategories();
+
+    return () => {
+      isCurrent = false;
+      controller.abort();
+    };
+  }, [categoriesReloadKey]);
+
+  // 2. Fetch real courses from GET /api/courses/ (filters by activeCourseTab)
+  useEffect(() => {
+    let isCurrent = true;
+    const controller = new AbortController();
+
+    async function loadFeaturedCourses() {
+      await Promise.resolve();
+      if (!isCurrent) return;
+      setIsLoadingFeatured(true);
+      setFeaturedError(null);
+
+      try {
+        const params: GetCoursesParams = {
+          limit: 8,
+          sortBy: activeCourseTab === 'newest' ? 'createdAt' : 'sold',
+        };
+
+        if (activeCourseTab === 'free') {
+          params.type = 'free';
+        }
+
+        const res = await courseService.getCourses(params, { signal: controller.signal });
+        if (!isCurrent) return;
+
+        if (res.success && res.data?.courses) {
+          const mapped = res.data.courses.map(mapApiCourseToCourse);
+          setFeaturedCourses(mapped);
+
+          // Capture overall DB total courses when fetching the unfiltered popular catalog
+          if (activeCourseTab === 'popular') {
+            const total =
+              typeof res.data.pagination?.total === 'number'
+                ? res.data.pagination.total
+                : mapped.length;
+            setTotalCoursesCount(total);
+          }
+        } else {
+          setFeaturedCourses([]);
+        }
+      } catch (err: unknown) {
+        if (!isCurrent) return;
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setFeaturedError(
+          err instanceof Error ? err.message : 'Không thể tải danh sách khóa học.'
+        );
+      } finally {
+        if (isCurrent) setIsLoadingFeatured(false);
+      }
+    }
+
+    void loadFeaturedCourses();
+
+    return () => {
+      isCurrent = false;
+      controller.abort();
+    };
+  }, [activeCourseTab, featuredReloadKey]);
+
+  // 2.5. Fetch real active teachers from GET /api/users/teachers
+  useEffect(() => {
+    let isCurrent = true;
+    const controller = new AbortController();
+
+    async function loadTeachers() {
+      await Promise.resolve();
+      if (!isCurrent) return;
+      setIsLoadingTeachers(true);
+      setTeachersError(null);
+
+      try {
+        const res = await userService.getPublicTeachers(
+          { page: 1, limit: 8 },
+          { signal: controller.signal }
+        );
+        if (!isCurrent) return;
+
+        if (res.success && res.data?.teachers) {
+          setTeachers(res.data.teachers);
+          const total =
+            typeof res.data.pagination?.total === 'number'
+              ? res.data.pagination.total
+              : res.data.teachers.length;
+          setTotalTeachersCount(total);
+        } else {
+          setTeachers([]);
+          setTotalTeachersCount(0);
+        }
+      } catch (err: unknown) {
+        if (!isCurrent) return;
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setTeachersError(
+          err instanceof Error ? err.message : 'Không thể tải danh sách giảng viên.'
+        );
+      } finally {
+        if (isCurrent) setIsLoadingTeachers(false);
+      }
+    }
+
+    void loadTeachers();
+
+    return () => {
+      isCurrent = false;
+      controller.abort();
+    };
+  }, [teachersReloadKey]);
+
+  // 3. Fetch real free courses strip for guests (GET /api/courses/?type=free&limit=4)
+  useEffect(() => {
+    let isCurrent = true;
+    const controller = new AbortController();
+
+    async function loadGuestFreeCourses() {
+      await Promise.resolve();
+      if (!isCurrent) return;
+
+      if (isAuthLoading || isAuthenticated) {
+        setFreeCourses([]);
+        setIsLoadingFreeCourses(false);
+        return;
+      }
+
+      setIsLoadingFreeCourses(true);
+      try {
+        const res = await courseService.getCourses(
+          { type: 'free', sortBy: 'sold', limit: 4 },
+          { signal: controller.signal }
+        );
+        if (!isCurrent) return;
+        if (res.success && res.data?.courses) {
+          setFreeCourses(res.data.courses.map(mapApiCourseToCourse));
+        } else {
+          setFreeCourses([]);
+        }
+      } catch {
+        if (isCurrent) setFreeCourses([]);
+      } finally {
+        if (isCurrent) setIsLoadingFreeCourses(false);
+      }
+    }
+
+    void loadGuestFreeCourses();
+
+    return () => {
+      isCurrent = false;
+      controller.abort();
+    };
+  }, [isAuthLoading, isAuthenticated]);
+
+  // 4. Fetch real enrollments & per-course progress ONLY when authenticated
+  useEffect(() => {
+    let isCurrent = true;
+    const controller = new AbortController();
+
+    async function loadEnrollments() {
+      await Promise.resolve();
+      if (!isCurrent) return;
+
       if (!user) {
         setRealEnrollments([]);
         setProgressMap({});
+        setEnrollmentsError(null);
+        setIsLoadingEnrollments(false);
         return;
       }
+
       setIsLoadingEnrollments(true);
+      setEnrollmentsError(null);
+
       try {
         const res = await enrollmentService.getMyEnrollments({ signal: controller.signal });
-        if (isCurrent && res.success && Array.isArray(res.data)) {
+        if (!isCurrent) return;
+
+        if (res.success && Array.isArray(res.data)) {
           const valid = res.data.filter(
             (e) => e && e.course && (e.course.slug || e.course.id || e.course._id)
           );
           setRealEnrollments(valid);
 
-          // Fetch progress in parallel for top enrolled courses
           const courseIds = valid
             .map((e) => e.courseId || e.course?.id || e.course?._id)
             .filter((id): id is string => Boolean(id));
@@ -60,7 +312,9 @@ export default function HomePage() {
           if (uniqueCourseIds.length > 0) {
             const progressResults = await Promise.allSettled(
               uniqueCourseIds.map(async (cId) => {
-                const pRes = await progressService.getCourseProgress(cId, { signal: controller.signal });
+                const pRes = await progressService.getCourseProgress(cId, {
+                  signal: controller.signal,
+                });
                 return { cId, data: pRes.data };
               })
             );
@@ -75,46 +329,49 @@ export default function HomePage() {
               setProgressMap(newMap);
             }
           }
+        } else {
+          setRealEnrollments([]);
         }
-      } catch {
-        // Non-blocking
+      } catch (err: unknown) {
+        if (!isCurrent) return;
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setEnrollmentsError(
+          err instanceof Error ? err.message : 'Vui lòng thử lại sau.'
+        );
       } finally {
         if (isCurrent) setIsLoadingEnrollments(false);
       }
     }
 
-    fetchEnrollments();
+    void loadEnrollments();
 
     return () => {
       isCurrent = false;
       controller.abort();
     };
-  }, [user]);
+  }, [user, enrollmentsReloadKey]);
 
-  // Helper to find the next uncompleted lesson
-  const getNextLesson = (courseId: string) => {
-    const detailed = progressMap[courseId];
-    if (!detailed || !detailed.lessons || detailed.lessons.length === 0) return null;
-    const sorted = [...detailed.lessons].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    const nextUncompleted = sorted.find((l) => !l.completed);
-    if (nextUncompleted) {
+  // Map & sort real enrollments (active in-progress first -> not-started -> completed)
+  const continueLearningItems = useMemo<ContinueLearningCourseItem[]>(() => {
+    const getNextLesson = (courseId: string) => {
+      const detailed = progressMap[courseId];
+      if (!detailed || !detailed.lessons || detailed.lessons.length === 0) return null;
+      const sorted = [...detailed.lessons].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      const nextUncompleted = sorted.find((l) => !l.completed);
+      if (nextUncompleted) {
+        return {
+          id: nextUncompleted.id || nextUncompleted._id || '',
+          title: nextUncompleted.title || '',
+        };
+      }
+      const first = sorted[0];
       return {
-        id: nextUncompleted.id || nextUncompleted._id || '',
-        title: nextUncompleted.title || '',
-        order: nextUncompleted.order ?? 1,
+        id: first.id || first._id || '',
+        title: first.title || '',
       };
-    }
-    const first = sorted[0];
-    return {
-      id: first.id || first._id || '',
-      title: first.title || '',
-      order: first.order ?? 1,
     };
-  };
 
-  // Sort enrollments: Prioritize active in-progress courses (0 < progress < 100) first
-  const sortedEnrollments = React.useMemo(() => {
-    return [...realEnrollments].sort((a, b) => {
+    const sorted = [...realEnrollments].sort((a, b) => {
       const cIdA = a.courseId || a.course?.id || a.course?._id || '';
       const cIdB = b.courseId || b.course?.id || b.course?._id || '';
       const progA = progressMap[cIdA]?.percent ?? a.progress ?? 0;
@@ -122,695 +379,274 @@ export default function HomePage() {
       const isDoneA = progA >= 100 || a.status === 'COMPLETED';
       const isDoneB = progB >= 100 || b.status === 'COMPLETED';
 
-      // 1. Active in-progress comes first
       const inProgA = progA > 0 && !isDoneA ? 1 : 0;
       const inProgB = progB > 0 && !isDoneB ? 1 : 0;
       if (inProgB !== inProgA) return inProgB - inProgA;
-
-      // 2. Not-started comes before completed
       if (isDoneA !== isDoneB) return isDoneA ? 1 : -1;
 
-      // 3. Newest date
-      return new Date(b.enrolledAt || b.createdAt || 0).getTime() - new Date(a.enrolledAt || a.createdAt || 0).getTime();
+      return (
+        new Date(b.enrolledAt || b.createdAt || 0).getTime() -
+        new Date(a.enrolledAt || a.createdAt || 0).getTime()
+      );
     });
+
+    return sorted.reduce<ContinueLearningCourseItem[]>((acc, item) => {
+      const course = item.course;
+      if (!course) return acc;
+
+      const cId = item.courseId || course.id || course._id || '';
+      const cSlug = course.slug || cId;
+      if (!cSlug) return acc;
+
+      const progressDetail = progressMap[cId];
+      const progressPercent = Math.min(
+        100,
+        Math.max(
+          0,
+          Math.round(
+            progressDetail?.percent !== undefined
+              ? progressDetail.percent
+              : item.progress ?? 0
+          )
+        )
+      );
+      const isCompleted = progressPercent >= 100 || item.status === 'COMPLETED';
+      const nextLesson = getNextLesson(cId);
+      const learnUrl =
+        !isCompleted && nextLesson?.id
+          ? `/learn/${cSlug}?lesson=${encodeURIComponent(nextLesson.id)}`
+          : `/learn/${cSlug}`;
+
+      const rawThumb = course.image;
+      const thumbnail =
+        rawThumb && rawThumb.trim() && rawThumb !== 'null' && rawThumb !== 'undefined'
+          ? rawThumb
+          : DEFAULT_COURSE_THUMBNAIL;
+
+      const rawCategory = (course as { category?: { name?: string } | null }).category;
+      const categoryName =
+        rawCategory && typeof rawCategory === 'object' && typeof rawCategory.name === 'string'
+          ? rawCategory.name
+          : undefined;
+
+      acc.push({
+        id: item.id || item._id || cSlug,
+        slug: cSlug,
+        title: course.title || 'Khóa học TMdemy',
+        thumbnail,
+        categoryName: categoryName || undefined,
+        progressPercent,
+        completedLessons: progressDetail?.completedLessons ?? 0,
+        totalLessons: progressDetail?.totalLessons ?? 0,
+        isCompleted,
+        nextLessonTitle: nextLesson?.title || undefined,
+        learnUrl,
+      });
+
+      return acc;
+    }, []);
   }, [realEnrollments, progressMap]);
 
-  // Find active course for hero action
-  const activeCourse = sortedEnrollments[0] || null;
+  const primaryCourse = continueLearningItems[0] || null;
 
-  const activeCourseId = activeCourse?.courseId || activeCourse?.course?.id || activeCourse?.course?._id || '';
-  const activeCourseSlug = activeCourse?.course?.slug || activeCourseId;
-  const nextActiveLesson = activeCourseId ? getNextLesson(activeCourseId) : null;
-  const heroClassroomUrl = activeCourseSlug
-    ? (nextActiveLesson ? `/learn/${activeCourseSlug}?lesson=${encodeURIComponent(nextActiveLesson.id)}` : `/learn/${activeCourseSlug}`)
-    : (user ? '/my-courses' : '/courses');
+  const heroActiveCourse: HeroActiveCourseSummary | null = primaryCourse
+    ? {
+        slug: primaryCourse.slug,
+        title: primaryCourse.title,
+        progressPercent: primaryCourse.progressPercent,
+        completedLessons: primaryCourse.completedLessons,
+        totalLessons: primaryCourse.totalLessons,
+        nextLessonTitle: primaryCourse.nextLessonTitle,
+        learnUrl: primaryCourse.learnUrl,
+      }
+    : null;
 
-  const studentDisplayName = user?.username || mockDashboardData.studentName;
+  const heroClassroomUrl = primaryCourse
+    ? primaryCourse.learnUrl
+    : isAuthenticated
+    ? '/my-courses'
+    : '/courses';
 
-  const formatPrice = (amount: number) => {
-    return new Intl.NumberFormat('vi-VN').format(amount) + 'đ';
-  };
+  const streakPillText = isAuthenticated
+    ? isGamificationLoading && !streak
+      ? 'Đang đồng bộ chuỗi học tập...'
+      : streakCopy.heroPill
+    : 'Nền tảng đào tạo công nghệ thế hệ mới';
 
   return (
     <AppShell>
-      <div className="w-full max-w-[1440px] mx-auto px-4 md:px-6 py-6">
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          {/* CENTER MAIN CONTENT AREA (8 cols desktop) */}
-          <section className="xl:col-span-8 flex flex-col gap-8">
-            {/* 1. Welcome Banner / Hero */}
-            <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#7240b8] via-[#8b5ad3] to-[#635a72] p-6 md:p-8 shadow-md text-white">
-              {/* Ambient blur glow */}
-              <div className="absolute -right-10 -bottom-10 w-64 h-64 rounded-full bg-white/10 blur-2xl pointer-events-none" />
-              <div className="absolute right-8 top-4 opacity-15 pointer-events-none">
-                <span className="material-symbols-outlined text-[130px]">school</span>
-              </div>
+      <div className="min-h-[calc(100vh-4rem)] bg-[#F8FAFC] dark:bg-[#131118] flex flex-col">
+        {/* MAIN CANVAS CONTAINER */}
+        <div className="w-full max-w-[1360px] mx-auto px-4 md:px-8 py-6 md:py-8 flex flex-col gap-8 md:gap-10 flex-1">
+          {/* 2. HERO / FIRST-FOLD SECTION (Stitch Section 2: 2-Column Asymmetric) */}
+          <SectionErrorBoundary title="Phần giới thiệu trang chủ">
+            <HomeHeroSection
+              isAuthenticated={isAuthenticated}
+              username={user?.username}
+              streakPillText={streakPillText}
+              heroClassroomUrl={heroClassroomUrl}
+              activeCourse={heroActiveCourse}
+              totalCoursesCount={totalCoursesCount}
+              totalCategoriesCount={totalCategoriesCount}
+              isLoadingCatalogMeta={isLoadingCategories || isLoadingFeatured}
+            />
+          </SectionErrorBoundary>
 
-              <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-                <div className="flex flex-col gap-2 max-w-xl">
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-md w-fit">
-                    <span className="material-symbols-outlined text-[#6ffbbe] text-[16px]">
-                      verified
-                    </span>
-                    <span className="text-xs font-semibold text-white">
-                      {user
-                        ? isGamificationLoading && !streak
-                          ? 'Đang đồng bộ chuỗi học tập...'
-                          : streakCopy.heroPill
-                        : 'Hệ sinh thái học tập trực tuyến chuẩn quốc tế'}
-                    </span>
-                  </div>
-                  <h1 className="text-2xl md:text-3xl font-bold text-white tracking-tight mt-1">
-                    {user
-                      ? `Chào mừng trở lại, ${user.username}! 👋`
-                      : 'Chào mừng bạn đến với TMdemy! 👋'}
-                  </h1>
-                  <p className="text-sm md:text-base text-white/90 leading-relaxed">
-                    {user
-                      ? 'Hôm nay là thời điểm tuyệt vời để hoàn thành mục tiêu học tập tuần này. Bạn chỉ còn 1 bài thực hành nữa thôi!'
-                      : 'Khám phá hơn 450+ khóa học chuyên sâu từ các giảng viên hàng đầu. Nâng tầm kỹ năng công nghệ cùng TMdemy ngay hôm nay.'}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 self-start md:self-auto shrink-0">
-                  <Link
-                    href={heroClassroomUrl}
-                    className="px-5 py-3 bg-white text-[#7240b8] rounded-xl font-bold text-sm shadow-sm hover:bg-[#f7f1ff] transition-all flex items-center gap-2 group cursor-pointer"
-                  >
-                    <span>Vào lớp ngay</span>
-                    <span className="material-symbols-outlined text-[20px] group-hover:translate-x-0.5 transition-transform">
-                      play_circle
-                    </span>
-                  </Link>
-                </div>
-              </div>
-            </div>
-
-            {/* 1.5. Urgent AT_RISK Streak Warning Banner (Authenticated Users Only) */}
-            {user && streakCopy.atRiskWarning && (
-              <div
-                role="status"
-                className="rounded-2xl bg-amber-50 dark:bg-amber-950/35 border border-amber-300/80 dark:border-amber-800/60 px-5 py-3.5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          {/* 2.5. URGENT AT_RISK STREAK WARNING BANNER (Authenticated Users Only) */}
+          {isAuthenticated && streakCopy.atRiskWarning && (
+            <div
+              role="status"
+              className="rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-300/80 dark:border-amber-800/60 px-5 py-3.5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <p className="text-xs sm:text-sm font-semibold text-amber-900 dark:text-amber-200 leading-relaxed">
+                {streakCopy.atRiskWarning}
+              </p>
+              <Link
+                href={realEnrollments.length > 0 ? '/my-courses' : '/courses'}
+                className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-2xs transition-colors shrink-0"
               >
-                <p className="text-xs sm:text-sm font-semibold text-amber-900 dark:text-amber-200 leading-relaxed">
-                  {streakCopy.atRiskWarning}
-                </p>
-                <Link
-                  href={realEnrollments.length > 0 ? '/my-courses' : '/courses'}
-                  className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-2xs transition-colors shrink-0"
-                >
-                  Học ngay để giữ chuỗi
-                </Link>
-              </div>
-            )}
+                Học ngay để giữ chuỗi
+              </Link>
+            </div>
+          )}
 
-            {/* 2. Section: Tiếp tục học (Continue Learning) */}
-            <div className="flex flex-col gap-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#7240b8] dark:text-[#a87ffb] text-[24px]">
-                    timelapse
-                  </span>
-                  <h2 className="text-lg md:text-xl font-bold text-[#1c192c] dark:text-[#f4eeff]">Tiếp tục học</h2>
-                  <span className="ml-1 px-2.5 py-0.5 rounded-full bg-[#ebe5ff] dark:bg-[#282136] text-[#4b4452] dark:text-[#b4a9c7] text-xs font-semibold">
-                    {user ? realEnrollments.length : mockDashboardData.inProgressCourses.length} khóa
-                  </span>
-                </div>
-                <Link
-                  href={user ? '/my-courses' : '/courses'}
-                  className="text-xs md:text-sm font-semibold text-[#7240b8] dark:text-[#a87ffb] hover:underline flex items-center gap-0.5 cursor-pointer"
-                >
-                  <span>Xem tất cả</span>
-                  <span className="material-symbols-outlined text-[16px]">chevron_right</span>
-                </Link>
+          {/* 3. CONTINUE LEARNING STRIP + REAL WEEKLY STREAK TRACKER */}
+          {isAuthenticated || isAuthLoading ? (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+              <div className="xl:col-span-8 flex flex-col gap-5">
+                <SectionErrorBoundary title="Khóa học đang học">
+                  <HomeContinueLearningStrip
+                    isAuthenticated={isAuthenticated}
+                    isAuthLoading={isAuthLoading}
+                    isLoadingEnrollments={isLoadingEnrollments}
+                    enrollmentsError={enrollmentsError}
+                    onRetryEnrollments={() => setEnrollmentsReloadKey((k) => k + 1)}
+                    items={continueLearningItems}
+                    totalEnrolledCount={realEnrollments.length}
+                  />
+                </SectionErrorBoundary>
+
+                <SectionErrorBoundary title="Lộ trình học AI cá nhân hóa">
+                  <LearningPathDashboardCard />
+                </SectionErrorBoundary>
               </div>
 
-              {/* In-progress Horizontal 3 Cards Grid */}
-              {user && sortedEnrollments.length > 0 ? (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {sortedEnrollments.slice(0, 3).map((item) => {
-                    const c = item.course;
-                    if (!c) return null;
-                    const cSlug = c.slug || c.id || c._id;
-                    const cId = item.courseId || c.id || c._id || '';
-                    const progressDetail = progressMap[cId];
-                    const progressVal = progressDetail?.percent !== undefined
-                      ? Math.min(100, Math.max(0, progressDetail.percent))
-                      : Math.min(100, Math.max(0, item.progress ?? 0));
-                    const isDone = progressVal >= 100 || item.status === 'COMPLETED';
-                    const nextLesson = getNextLesson(cId);
-                    const learnUrl = nextLesson
-                      ? `/learn/${cSlug}?lesson=${encodeURIComponent(nextLesson.id)}`
-                      : `/learn/${cSlug}`;
+              <div className="xl:col-span-4 flex flex-col gap-4">
+                <SectionErrorBoundary title="Chuỗi chuyên cần tuần này">
+                  <StreakWeeklyCard
+                    streak={streak}
+                    isLoading={isAuthLoading || isGamificationLoading}
+                    ctaHref={realEnrollments.length > 0 ? '/my-courses' : '/courses'}
+                  />
+                </SectionErrorBoundary>
 
-                    return (
-                      <div
-                        key={item.id || item._id || cSlug}
-                        className="group bg-white dark:bg-[#1d1926] rounded-xl p-4 shadow-xs hover:shadow-md transition-all flex flex-col justify-between border border-[#f1ebff] dark:border-[#2f2742]"
-                      >
-                        <div className="flex flex-col gap-3">
-                          <div className="relative overflow-hidden rounded-lg aspect-video bg-[#f7f1ff] dark:bg-[#16131e]">
-                            <img
-                              src={
-                                c.image && c.image.trim() && c.image !== 'null' && c.image !== 'undefined'
-                                  ? c.image
-                                  : 'https://plus.unsplash.com/premium_photo-1720287601920-ee8c503af775?q=80&w=1170&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D'
-                              }
-                              alt={c.title || 'Course thumbnail'}
-                              onError={(e) => {
-                                (e.target as HTMLImageElement).src =
-                                  'https://plus.unsplash.com/premium_photo-1720287601920-ee8c503af775?q=80&w=1170&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D';
-                              }}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                            <span className="absolute top-2 left-2 px-2.5 py-0.5 rounded-full bg-white/90 dark:bg-[#1d1926]/90 backdrop-blur-md text-[#7240b8] dark:text-[#a87ffb] text-[11px] font-bold">
-                              {isDone ? 'Đã hoàn thành' : 'Đang học'}
-                            </span>
-                          </div>
-
-                          <div className="flex flex-col gap-1">
-                            <Link href={`/learn/${cSlug}`}>
-                              <h3 className="text-sm font-bold text-[#1c192c] dark:text-[#f4eeff] line-clamp-2 group-hover:text-[#7240b8] dark:group-hover:text-[#a87ffb] transition-colors leading-snug">
-                                {c.title}
-                              </h3>
-                            </Link>
-
-                            {/* Next lesson snippet */}
-                            {nextLesson && !isDone && (
-                              <div className="flex items-center gap-1 text-[11px] text-[#7240b8] dark:text-[#a87ffb] font-medium truncate mt-0.5">
-                                <span className="material-symbols-outlined text-[13px]">play_circle</span>
-                                <span className="truncate">Bài tiếp theo: {nextLesson.title}</span>
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="flex flex-col gap-1.5 mt-1">
-                            <div className="flex justify-between items-center text-xs">
-                              <span className="text-[#635a72] dark:text-[#b4a9c7]">
-                                {progressDetail && progressDetail.totalLessons > 0
-                                  ? `Tiến độ (${progressDetail.completedLessons}/${progressDetail.totalLessons} bài)`
-                                  : 'Tiến độ học'}
-                              </span>
-                              <span className="text-[#7240b8] dark:text-[#a87ffb] font-bold">
-                                {progressVal}%
-                              </span>
-                            </div>
-                            <div className="w-full h-2 rounded-full bg-[#ebe5ff] dark:bg-[#282136] overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all duration-500 ${
-                                  isDone ? 'bg-[#00855b]' : 'bg-[#7240b8] dark:bg-[#a87ffb]'
-                                }`}
-                                style={{ width: `${progressVal}%` }}
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="pt-4 mt-2">
-                          <Link
-                            href={isDone ? `/learn/${cSlug}` : learnUrl}
-                            className="w-full py-2 px-3 rounded-lg bg-[#7240b8] hover:bg-[#8b5ad3] text-white text-xs font-semibold transition-colors flex items-center justify-center gap-1 shadow-xs cursor-pointer"
-                          >
-                            <span className="material-symbols-outlined text-[18px]">
-                              {isDone ? 'replay' : 'play_arrow'}
-                            </span>
-                            <span>{isDone ? 'Xem lại bài học' : 'Tiếp tục học'}</span>
-                          </Link>
-                        </div>
+                {/* Compact Real Gamification Summary Pill (Only when real xpSummary exists) */}
+                {isAuthenticated && xpSummary && (
+                  <div className="bg-white dark:bg-[#1d1926] border border-[#E2E8F0] dark:border-[#2f2742] rounded-xl px-4 py-3.5 flex items-center justify-between gap-3 shadow-2xs">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-lg bg-[#EEF2FF] dark:bg-indigo-950/60 text-[#4F46E5] dark:text-[#a5b4fc] flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined text-[20px]">
+                          workspace_premium
+                        </span>
                       </div>
-                    );
-                  })}
-                </div>
-              ) : user && !isLoadingEnrollments && realEnrollments.length === 0 ? (
-                <div className="p-6 rounded-xl bg-white dark:bg-[#1d1926] border border-[#f1ebff] dark:border-[#2f2742] shadow-xs flex flex-col items-center justify-center text-center gap-3">
-                  <span className="material-symbols-outlined text-[#7240b8] dark:text-[#a87ffb] text-[36px]">
-                    school
-                  </span>
-                  <div className="flex flex-col gap-1">
-                    <p className="text-sm font-bold text-[#1c192c] dark:text-[#f4eeff]">
-                      Bạn chưa tham gia khóa học nào
-                    </p>
-                    <p className="text-xs text-[#635a72] dark:text-[#b4a9c7]">
-                      Khám phá các khóa học phù hợp với mục tiêu phát triển của bạn trên TMdemy.
-                    </p>
-                  </div>
-                  <Link
-                    href="/courses"
-                    className="px-4 py-2 rounded-lg bg-[#7240b8] text-white text-xs font-semibold hover:bg-[#8b5ad3] transition-colors"
-                  >
-                    Khám phá khóa học ngay
-                  </Link>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {mockDashboardData.inProgressCourses.map((course) => (
-                    <div
-                      key={course.id}
-                      className="group bg-white dark:bg-[#1d1926] rounded-xl p-4 shadow-xs hover:shadow-md transition-all flex flex-col justify-between border border-[#f1ebff] dark:border-[#2f2742]"
-                    >
-                      <div className="flex flex-col gap-3">
-                        <div className="relative overflow-hidden rounded-lg aspect-video bg-[#f7f1ff] dark:bg-[#16131e]">
-                          <img
-                            src={course.thumbnail}
-                            alt={course.title}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                          <span className="absolute top-2 left-2 px-2.5 py-0.5 rounded-full bg-white/90 dark:bg-[#1d1926]/90 backdrop-blur-md text-[#7240b8] dark:text-[#a87ffb] text-[11px] font-bold">
-                            {course.category}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-col gap-1">
-                          <Link href={`/courses/${course.slug}`}>
-                            <h3 className="text-sm font-bold text-[#1c192c] dark:text-[#f4eeff] line-clamp-2 group-hover:text-[#7240b8] dark:group-hover:text-[#a87ffb] transition-colors leading-snug">
-                              {course.title}
-                            </h3>
-                          </Link>
-                          <div className="flex items-center gap-1.5 text-[#635a72] dark:text-[#b4a9c7] text-xs mt-0.5">
-                            <span className="material-symbols-outlined text-[15px]">schedule</span>
-                            <span>{course.remainingTime}</span>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-col gap-1.5 mt-1">
-                          <div className="flex justify-between items-center text-xs">
-                            <span className="text-[#635a72] dark:text-[#b4a9c7]">
-                              Tiến độ ({course.completedLessons}/{course.totalLessons} bài)
-                            </span>
-                            <span className="text-[#7240b8] dark:text-[#a87ffb] font-bold">
-                              {course.progressPercent}%
-                            </span>
-                          </div>
-                          <div className="w-full h-2 rounded-full bg-[#ebe5ff] dark:bg-[#282136] overflow-hidden">
-                            <div
-                              className="h-full rounded-full bg-[#7240b8] dark:bg-[#a87ffb] transition-all duration-500"
-                              style={{ width: `${course.progressPercent}%` }}
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="pt-4 mt-2">
-                        <Link
-                          href={`/learn/${course.slug}`}
-                          className="w-full py-2 px-3 rounded-lg bg-[#7240b8] hover:bg-[#8b5ad3] text-white text-xs font-semibold transition-colors flex items-center justify-center gap-1 shadow-xs"
-                        >
-                          <span className="material-symbols-outlined text-[18px]">play_arrow</span>
-                          <span>Tiếp tục học</span>
-                        </Link>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#0F172A] dark:text-[#f4eeff] truncate tabular-nums">
+                          {xpSummary.xpTotal.toLocaleString('vi-VN')} XP • {xpSummary.rank.name}
+                        </p>
+                        <p className="text-[11px] text-[#64748B] dark:text-[#a9a0b2] truncate">
+                          {position !== null
+                            ? `Xếp hạng #${position.rank} toàn hệ thống`
+                            : 'Tiếp tục hoàn thành bài học để tăng hạng'}
+                        </p>
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* 2.5. Section: Lộ trình học AI cá nhân hóa (REC-13 Home Summary Card) */}
-            <LearningPathDashboardCard />
-
-            {/* 3. Section: Khóa học đề xuất cho bạn (REC-10 Personalized Recommendations) */}
-            <PersonalizedRecommendationsSection limit={8} columns={2} />
-          </section>
-
-          {/* RIGHT SIDEBAR: LEARNING STATISTICS PANEL (4 cols desktop) */}
-          <aside className="xl:col-span-4 flex flex-col gap-6">
-            {/* 1. Profile Summary Card */}
-            <div className="bg-white dark:bg-[#1d1926] rounded-xl p-5 shadow-xs flex flex-col gap-4 border border-[#f1ebff] dark:border-[#2f2742]">
-              <div className="flex items-center gap-4">
-                <div className="relative">
-                  <img
-                    alt={studentDisplayName}
-                    src={user?.avatar || mockDashboardData.avatar}
-                    className="w-16 h-16 rounded-full object-cover ring-2 ring-[#7240b8]/20 dark:ring-[#a87ffb]/20"
-                  />
-                  <div className="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-[#00855b] shadow-xs flex items-center justify-center text-white text-[10px] font-bold">
-                    ✓
+                    <Link
+                      href="/leaderboard"
+                      className="text-xs font-semibold text-[#4F46E5] dark:text-[#a5b4fc] hover:underline shrink-0"
+                    >
+                      Xếp hạng
+                    </Link>
                   </div>
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <h2 className="text-base font-bold text-[#1c192c] dark:text-[#f4eeff] truncate">
-                    {studentDisplayName}
-                  </h2>
-                  <div className="flex items-center gap-1.5 mt-0.5">
-                    {user && xpSummary ? (
-                      <span className="text-xs font-semibold text-[#7240b8] dark:text-[#a87ffb]">
-                        {xpSummary.rank.name} • Cấp {getRankBadgeConfig(xpSummary.rank.name).level}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-[#635a72] dark:text-[#b4a9c7]">
-                        {mockDashboardData.studentRole}
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#eddcff] dark:bg-[#282136] text-[#5b27a1] dark:text-[#d6c4ff] text-[11px] font-bold w-fit">
-                    <span>
-                      ⭐{' '}
-                      {(user && xpSummary
-                        ? xpSummary.xpTotal
-                        : mockDashboardData.rewardPoints
-                      ).toLocaleString()}{' '}
-                      Điểm XP
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Progress to next rank (if authenticated) */}
-              {user && xpSummary?.nextRank && (
-                <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-[#fdf8ff] dark:bg-[#181420] border border-[#f1ebff] dark:border-[#282136]">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-[#635a72] dark:text-[#b4a9c7] font-medium">
-                      Tiến độ lên {xpSummary.nextRank.name}
-                    </span>
-                    <strong className="text-[#7240b8] dark:text-[#a87ffb]">
-                      {progressPercent}%
-                    </strong>
-                  </div>
-                  <div className="w-full h-1.5 rounded-full bg-[#ebe5ff] dark:bg-[#282136] overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[#7240b8] dark:bg-[#a87ffb] transition-all duration-300"
-                      style={{ width: `${progressPercent}%` }}
-                    />
-                  </div>
-                  <span className="text-[10px] text-[#7c7483] dark:text-[#8e8596]">
-                    Còn thiếu {xpSummary.xpToNextRank.toLocaleString()} XP nữa
-                  </span>
-                </div>
-              )}
-
-              {/* 2. Learning Metrics 3-column Grid */}
-              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#f7f1ff] dark:border-[#282136]">
-                {/* Streak Metric (Never flashes mock 14 for authenticated users) */}
-                <div className="flex flex-col items-center justify-center p-2 rounded-lg bg-[#f7f1ff] dark:bg-[#16131e] text-center border border-transparent dark:border-[#282136]">
-                  <span
-                    className={`material-symbols-outlined text-[20px] ${
-                      hasStudiedToday
-                        ? 'text-amber-500'
-                        : streak?.isAtRisk
-                        ? 'text-amber-600 animate-pulse'
-                        : 'text-[#4F46E5] dark:text-[#a5b4fc]'
-                    }`}
-                  >
-                    local_fire_department
-                  </span>
-                  {user ? (
-                    isGamificationLoading && !streak ? (
-                      <div className="h-5 w-8 rounded bg-[#ebe5ff] dark:bg-[#2b2438] animate-pulse mt-1" />
-                    ) : (
-                      <span className="text-base font-bold text-[#1c192c] dark:text-[#f4eeff] mt-0.5 tabular-nums">
-                        {streak?.currentStreak ?? 0}
-                      </span>
-                    )
-                  ) : isAuthLoading ? (
-                    <div className="h-5 w-8 rounded bg-[#ebe5ff] dark:bg-[#2b2438] animate-pulse mt-1" />
-                  ) : (
-                    <span className="text-base font-bold text-[#1c192c] dark:text-[#f4eeff] mt-0.5 tabular-nums">
-                      {mockDashboardData.streakDays}
-                    </span>
-                  )}
-                  <span className="text-[10px] text-[#635a72] dark:text-[#b4a9c7]">
-                    {user
-                      ? hasStudiedToday
-                        ? 'Đã học ✓'
-                        : streak?.isAtRisk
-                        ? 'Sắp hết hạn'
-                        : 'Ngày Streak'
-                      : 'Ngày Streak'}
-                  </span>
-                </div>
-
-                {/* Leaderboard Rank Metric */}
-                <Link
-                  href="/leaderboard"
-                  className="flex flex-col items-center justify-center p-2 rounded-lg bg-[#f7f1ff] dark:bg-[#16131e] text-center border border-transparent dark:border-[#282136] hover:border-[#7240b8] transition-all group"
-                  title="Xem chi tiết Bảng xếp hạng"
-                >
-                  <span className="material-symbols-outlined text-[#7240b8] dark:text-[#a87ffb] text-[20px] group-hover:scale-110 transition-transform">
-                    military_tech
-                  </span>
-                  <span className="text-base font-bold text-[#7240b8] dark:text-[#a87ffb] mt-0.5">
-                    {user && position !== null ? `#${position.rank}` : mockDashboardData.ranking}
-                  </span>
-                  <span className="text-[10px] text-[#635a72] dark:text-[#b4a9c7] group-hover:underline">
-                    Toàn trường
-                  </span>
-                </Link>
-
-                {/* Level / Status Metric */}
-                <div className="flex flex-col items-center justify-center p-2 rounded-lg bg-[#f7f1ff] dark:bg-[#16131e] text-center border border-transparent dark:border-[#282136]">
-                  <span className="material-symbols-outlined text-[#7240b8] dark:text-[#a87ffb] text-[20px]">
-                    workspace_premium
-                  </span>
-                  <span className="text-base font-bold text-[#1c192c] dark:text-[#f4eeff] mt-0.5">
-                    {user && xpSummary
-                      ? `Lv.${getRankBadgeConfig(xpSummary.rank.name).level}`
-                      : mockDashboardData.todayMinutes}
-                  </span>
-                  <span className="text-[10px] text-[#635a72] dark:text-[#b4a9c7]">
-                    {user && xpSummary ? 'Cấp bậc' : 'Phút/Hôm nay'}
-                  </span>
-                </div>
+                )}
               </div>
             </div>
-
-            {/* 3. Real Weekly Activity & Streak Tracker Calendar (T2..CN) */}
-            {user || isAuthLoading ? (
-              <StreakWeeklyCard
-                streak={streak}
-                isLoading={isAuthLoading || isGamificationLoading}
-                ctaHref={realEnrollments.length > 0 ? '/my-courses' : '/courses'}
+          ) : (
+            <SectionErrorBoundary title="Bắt đầu hành trình học tập">
+              <HomeContinueLearningStrip
+                isAuthenticated={false}
+                isAuthLoading={false}
+                isLoadingEnrollments={false}
+                enrollmentsError={null}
+                items={[]}
+                totalEnrolledCount={0}
               />
-            ) : (
-              <div className="bg-white dark:bg-[#1d1926] rounded-xl p-5 shadow-xs flex flex-col gap-3 border border-[#f1ebff] dark:border-[#2f2742]">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-[#1c192c] dark:text-[#f4eeff] flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[#4F46E5] dark:text-[#a5b4fc] text-[20px]">
-                      calendar_month
-                    </span>
-                    Chuỗi chuyên cần
-                  </span>
-                  <Link
-                    href="/login"
-                    className="text-xs font-bold text-[#4F46E5] dark:text-[#a5b4fc] hover:underline"
-                  >
-                    Đăng nhập để lưu
-                  </Link>
-                </div>
-                <p className="text-xs text-[#635a72] dark:text-[#b4a9c7]">
-                  Theo dõi chuỗi học tập T2–CN và mở khóa cột mốc 3, 7, 14, 30, 60, 100 ngày khi đăng nhập TMdemy.
-                </p>
-              </div>
-            )}
+            </SectionErrorBoundary>
+          )}
 
-            {/* 4. Thời gian học trong tuần (Weekly Watch Time Chart) */}
-            <div className="bg-white dark:bg-[#1d1926] rounded-xl p-5 shadow-xs flex flex-col gap-3 border border-[#f1ebff] dark:border-[#2f2742]">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-[#1c192c] dark:text-[#f4eeff]">Thời gian học tuần này</h3>
-                  <p className="text-xs text-[#635a72] dark:text-[#b4a9c7]">
-                    Tổng thời lượng:{' '}
-                    <strong className="text-[#7240b8] dark:text-[#a87ffb] font-bold">
-                      {mockDashboardData.weeklyTotalHours} giờ
-                    </strong>
-                  </p>
-                </div>
-                <div className="p-1.5 rounded-lg bg-[#ebe5ff] dark:bg-[#282136] text-[#7240b8] dark:text-[#a87ffb]">
-                  <span className="material-symbols-outlined text-[20px]">bar_chart</span>
-                </div>
-              </div>
+          {/* 4. CURATED LEARNING PATHS & REAL CATEGORY GRID (Stitch Section 4) */}
+          <SectionErrorBoundary title="Danh mục và lộ trình công nghệ">
+            <HomeCategoryGrid
+              categories={categories}
+              totalCategoriesCount={totalCategoriesCount}
+              isLoading={isLoadingCategories}
+              error={categoriesError}
+              onRetry={() => setCategoriesReloadKey((k) => k + 1)}
+            />
+          </SectionErrorBoundary>
 
-              {/* Stylized Inline SVG Bar Chart */}
-              <div className="pt-2">
-                <svg
-                  className="w-full h-28 overflow-visible"
-                  fill="none"
-                  viewBox="0 0 300 120"
-                  xmlns="http://www.w3.org/2000/svg"
-                >
-                  {/* Grid lines */}
-                  <line
-                    className="stroke-[#f1ebff] dark:stroke-[#282136]"
-                    strokeDasharray="3 3"
-                    x1="0"
-                    x2="300"
-                    y1="20"
-                    y2="20"
-                  />
-                  <line
-                    className="stroke-[#f1ebff] dark:stroke-[#282136]"
-                    strokeDasharray="3 3"
-                    x1="0"
-                    x2="300"
-                    y1="60"
-                    y2="60"
-                  />
-                  <line className="stroke-[#e6dffa] dark:stroke-[#342b47]" x1="0" x2="300" y1="100" y2="100" />
+          {/* 5. FREE COURSES SECTION FOR GUESTS (Real DB free courses only) */}
+          {!isAuthenticated && !isAuthLoading && (
+            <SectionErrorBoundary title="Khóa học miễn phí">
+              <HomeFreeCoursesStrip
+                courses={freeCourses}
+                isLoading={isLoadingFreeCourses}
+              />
+            </SectionErrorBoundary>
+          )}
 
-                  {/* Day 1: T2 (2.1h) */}
-                  <rect
-                    className="fill-[#ebe5ff] dark:fill-[#282136] hover:fill-[#7240b8] transition-colors cursor-pointer"
-                    height="53"
-                    rx="4"
-                    width="22"
-                    x="15"
-                    y="47"
-                  />
-                  <text className="fill-[#635a72] dark:fill-[#b4a9c7]" fontSize="10" fontWeight="600" textAnchor="middle" x="26" y="116">
-                    T2
-                  </text>
-                  <text className="fill-[#7240b8] dark:fill-[#a87ffb]" fontSize="9" fontWeight="600" textAnchor="middle" x="26" y="40">
-                    2.1h
-                  </text>
+          {/* 6. PERSONALIZED RECOMMENDATIONS (Authenticated: AI + graceful DB popular fallback) */}
+          <SectionErrorBoundary title="Đề xuất dành cho bạn">
+            <PersonalizedRecommendationsSection
+              limit={8}
+              columns={4}
+              categories={categories}
+            />
+          </SectionErrorBoundary>
 
-                  {/* Day 2: T3 (1.5h) */}
-                  <rect
-                    className="fill-[#ebe5ff] dark:fill-[#282136] hover:fill-[#7240b8] transition-colors cursor-pointer"
-                    height="38"
-                    rx="4"
-                    width="22"
-                    x="58"
-                    y="62"
-                  />
-                  <text className="fill-[#635a72] dark:fill-[#b4a9c7]" fontSize="10" fontWeight="600" textAnchor="middle" x="69" y="116">
-                    T3
-                  </text>
-                  <text className="fill-[#7240b8] dark:fill-[#a87ffb]" fontSize="9" fontWeight="600" textAnchor="middle" x="69" y="55">
-                    1.5h
-                  </text>
+          {/* 7. FEATURED / NEWEST / FREE COURSES GRID (Stitch Section 5, 4 cards/row) */}
+          <SectionErrorBoundary title="Khóa học nổi bật">
+            <HomeFeaturedCoursesGrid
+              courses={featuredCourses}
+              isLoading={isLoadingFeatured}
+              error={featuredError}
+              activeTab={activeCourseTab}
+              onTabChange={setActiveCourseTab}
+              onRetry={() => setFeaturedReloadKey((k) => k + 1)}
+            />
+          </SectionErrorBoundary>
 
-                  {/* Day 3: T4 (3.2h) */}
-                  <rect
-                    className="fill-[#ebe5ff] dark:fill-[#282136] hover:fill-[#7240b8] transition-colors cursor-pointer"
-                    height="80"
-                    rx="4"
-                    width="22"
-                    x="101"
-                    y="20"
-                  />
-                  <text className="fill-[#635a72] dark:fill-[#b4a9c7]" fontSize="10" fontWeight="600" textAnchor="middle" x="112" y="116">
-                    T4
-                  </text>
-                  <text className="fill-[#7240b8] dark:fill-[#a87ffb]" fontSize="9" fontWeight="600" textAnchor="middle" x="112" y="13">
-                    3.2h
-                  </text>
+          {/* 7.5. DEDICATED FEATURED TEACHERS SECTION (GET /api/users/teachers) */}
+          <SectionErrorBoundary title="Đội ngũ giảng viên">
+            <HomeTeachersSection
+              teachers={teachers}
+              totalTeachersCount={totalTeachersCount}
+              isLoading={isLoadingTeachers}
+              error={teachersError}
+              onRetry={() => setTeachersReloadKey((k) => k + 1)}
+            />
+          </SectionErrorBoundary>
 
-                  {/* Day 4: T5 (2.8h) */}
-                  <rect
-                    className="fill-[#ebe5ff] dark:fill-[#282136] hover:fill-[#7240b8] transition-colors cursor-pointer"
-                    height="70"
-                    rx="4"
-                    width="22"
-                    x="144"
-                    y="30"
-                  />
-                  <text className="fill-[#635a72] dark:fill-[#b4a9c7]" fontSize="10" fontWeight="600" textAnchor="middle" x="155" y="116">
-                    T5
-                  </text>
-                  <text className="fill-[#7240b8] dark:fill-[#a87ffb]" fontSize="9" fontWeight="600" textAnchor="middle" x="155" y="23">
-                    2.8h
-                  </text>
-
-                  {/* Day 5: T6 (1.0h) */}
-                  <rect
-                    className="fill-[#ebe5ff] dark:fill-[#282136] hover:fill-[#7240b8] transition-colors cursor-pointer"
-                    height="25"
-                    rx="4"
-                    width="22"
-                    x="187"
-                    y="75"
-                  />
-                  <text className="fill-[#635a72] dark:fill-[#b4a9c7]" fontSize="10" fontWeight="600" textAnchor="middle" x="198" y="116">
-                    T6
-                  </text>
-                  <text className="fill-[#7240b8] dark:fill-[#a87ffb]" fontSize="9" fontWeight="600" textAnchor="middle" x="198" y="68">
-                    1.0h
-                  </text>
-
-                  {/* Day 6: T7 (4.0h) Highest */}
-                  <rect
-                    className="fill-[#7240b8] cursor-pointer shadow-xs"
-                    height="100"
-                    rx="4"
-                    width="22"
-                    x="230"
-                    y="0"
-                  />
-                  <text className="fill-[#7240b8] dark:fill-[#a87ffb]" fontSize="10" fontWeight="bold" textAnchor="middle" x="241" y="116">
-                    T7
-                  </text>
-                  <text className="fill-[#7240b8] dark:fill-[#a87ffb]" fontSize="10" fontWeight="bold" textAnchor="middle" x="241" y="-5">
-                    4.0h
-                  </text>
-
-                  {/* Day 7: CN (3.5h) */}
-                  <rect
-                    className="fill-[#ebe5ff] dark:fill-[#282136] hover:fill-[#7240b8] transition-colors cursor-pointer"
-                    height="88"
-                    rx="4"
-                    width="22"
-                    x="273"
-                    y="12"
-                  />
-                  <text className="fill-[#635a72] dark:fill-[#b4a9c7]" fontSize="10" fontWeight="600" textAnchor="middle" x="284" y="116">
-                    CN
-                  </text>
-                  <text className="fill-[#7240b8] dark:fill-[#a87ffb]" fontSize="9" fontWeight="600" textAnchor="middle" x="284" y="5">
-                    3.5h
-                  </text>
-                </svg>
-              </div>
-            </div>
-
-            {/* 5. Course Stats Summary & Urgent Reminder */}
-            <div className="flex flex-col gap-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-white dark:bg-[#1d1926] p-4 rounded-xl shadow-xs flex items-center gap-3 border border-[#f1ebff] dark:border-[#2f2742]">
-                  <div className="w-10 h-10 rounded-lg bg-[#ebe5ff] dark:bg-[#282136] flex items-center justify-center text-[#7240b8] dark:text-[#a87ffb]">
-                    <span className="material-symbols-outlined text-[22px]">auto_stories</span>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-xl font-bold text-[#1c192c] dark:text-[#f4eeff] leading-tight">
-                      {mockDashboardData.activeCoursesCount}
-                    </span>
-                    <span className="text-xs text-[#635a72] dark:text-[#b4a9c7]">Đang học</span>
-                  </div>
-                </div>
-
-                <div className="bg-white dark:bg-[#1d1926] p-4 rounded-xl shadow-xs flex items-center gap-3 border border-[#f1ebff] dark:border-[#2f2742]">
-                  <div className="w-10 h-10 rounded-lg bg-[#00855b]/15 dark:bg-[#005135]/40 flex items-center justify-center text-[#00855b] dark:text-[#4edea3]">
-                    <span className="material-symbols-outlined text-[22px]">workspace_premium</span>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-xl font-bold text-[#1c192c] dark:text-[#f4eeff] leading-tight">
-                      {mockDashboardData.completedCoursesCount}
-                    </span>
-                    <span className="text-xs text-[#635a72] dark:text-[#b4a9c7]">Đã hoàn thành</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Quick Reminder Card */}
-              <div className="bg-[#e6dffa] dark:bg-[#231d30] rounded-xl p-4 shadow-xs flex flex-col gap-2 relative overflow-hidden border border-[#d7baff]/40 dark:border-[#382d50]">
-                <div className="absolute -right-6 -bottom-6 w-24 h-24 rounded-full bg-[#7240b8]/10 pointer-events-none" />
-                <div className="flex items-center gap-1.5 text-[#7240b8] dark:text-[#a87ffb] text-xs font-bold">
-                  <span className="material-symbols-outlined text-[18px]">notification_important</span>
-                  <span>Nhắc nhở quan trọng</span>
-                </div>
-                <p className="text-xs text-[#1c192c] dark:text-[#f4eeff] font-medium leading-relaxed">
-                  Bài kiểm tra cuối kỳ <strong className="text-[#7240b8] dark:text-[#a87ffb]">React &amp; Next.js</strong> sẽ mở trong 3 ngày nữa!
-                </p>
-                <div className="mt-1 flex items-center justify-between">
-                  <span className="text-[11px] text-[#635a72] dark:text-[#b4a9c7]">Hạn chót: 23:59 CN tuần này</span>
-                  <Link
-                    href={`/learn/${mockDashboardData.inProgressCourses[0]?.slug || 'react-nextjs-14'}`}
-                    className="px-3 py-1 rounded-lg bg-[#7240b8] text-white text-xs font-semibold hover:bg-[#8b5ad3] transition-colors shadow-2xs"
-                  >
-                    Xem lịch
-                  </Link>
-                </div>
-              </div>
-            </div>
-          </aside>
+          {/* 8. AI LEARNING CAPABILITIES STRIP (Stitch Section 6) */}
+          <SectionErrorBoundary title="Trải nghiệm học tập thông minh">
+            <HomeAiCapabilitiesStrip
+              isAuthenticated={isAuthenticated}
+              heroClassroomUrl={heroClassroomUrl}
+            />
+          </SectionErrorBoundary>
         </div>
+
+        {/* 9. CLEAN SAAS FOOTER (Stitch Section 8) */}
+        <HomeFooter />
       </div>
     </AppShell>
   );

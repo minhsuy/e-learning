@@ -6,7 +6,43 @@ import {
   UpdateProfileRequest,
   UpdateProfileResponse,
   UserProfile,
+  UserSocialLinks,
 } from '@/types/auth';
+
+export interface PublicTeacherItem {
+  id: string;
+  _id?: string;
+  username: string;
+  avatar?: string | null;
+  bio?: string | null;
+  socialLinks?: UserSocialLinks | null;
+  coursesCount?: number;
+  _count?: {
+    courses?: number;
+  };
+  createdAt?: string;
+}
+
+export interface GetPublicTeachersParams {
+  page?: number;
+  limit?: number;
+  search?: string;
+  sortBy?: string;
+}
+
+export interface GetPublicTeachersResponse {
+  success: boolean;
+  message?: string;
+  data: {
+    teachers: PublicTeacherItem[];
+    pagination: {
+      page: number;
+      limit: number;
+      total: number;
+      totalPages: number;
+    };
+  };
+}
 
 /**
  * User Service
@@ -22,6 +58,31 @@ export const userService = {
       signal: options?.signal,
     });
     return response.data;
+  },
+
+  /**
+   * Lấy danh sách giảng viên đang hoạt động công khai
+   * GET /api/users/teachers
+   */
+  async getPublicTeachers(
+    params?: GetPublicTeachersParams,
+    options?: { signal?: AbortSignal }
+  ): Promise<GetPublicTeachersResponse> {
+    const queryParams: Record<string, string | number | boolean | undefined> = {};
+
+    if (params?.page !== undefined) queryParams.page = params.page;
+    if (params?.limit !== undefined) queryParams.limit = params.limit;
+    if (params?.search !== undefined && params.search.trim()) {
+      queryParams.search = params.search.trim();
+    }
+    if (params?.sortBy !== undefined) queryParams.sortBy = params.sortBy;
+
+    return apiClient.get<GetPublicTeachersResponse>('/api/users/teachers', {
+      params: queryParams,
+      skipAuth: true,
+      signal: options?.signal,
+      cache: 'no-store',
+    });
   },
 
   /**

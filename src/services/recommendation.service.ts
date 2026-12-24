@@ -87,6 +87,7 @@ export const recommendationService = {
     return apiClient.get<RecommendationApiResponse>('/api/recommendations/personalized', {
       params: queryParams,
       signal: options?.signal,
+      cache: 'no-store',
     });
   },
 

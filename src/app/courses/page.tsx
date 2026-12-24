@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useTransition } from 'react';
+import React, { Suspense, useState, useEffect, useTransition } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/app-shell';
 import { CourseCard } from '@/components/course/course-card';
 import { Course, mapApiCourseToCourse, GetCoursesParams } from '@/types/course';
@@ -12,7 +13,17 @@ interface CategoryPill {
   label: string;
 }
 
-export default function CourseListingPage() {
+const VALID_SORT_VALUES = new Set(['popular', 'view', 'newest', 'price-asc', 'rating']);
+
+function CourseListingPageContent() {
+  const searchParams = useSearchParams();
+  const initialSearch = searchParams.get('search')?.trim() || '';
+  const initialCategory = searchParams.get('category')?.trim() || 'all';
+  const rawType = searchParams.get('type')?.trim().toLowerCase() || 'all';
+  const initialPriceType = rawType === 'free' || rawType === 'paid' ? rawType : 'all';
+  const rawSort = searchParams.get('sortBy')?.trim() || 'popular';
+  const initialSort = VALID_SORT_VALUES.has(rawSort) ? rawSort : 'popular';
+
   // Course State
   const [courses, setCourses] = useState<Course[]>([]);
   const [totalCourses, setTotalCourses] = useState(0);
@@ -27,17 +38,45 @@ export default function CourseListingPage() {
   const [, startTransition] = useTransition();
 
   // Filter States
-  const [searchInput, setSearchInput] = useState('');
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('all');
+  const [searchInput, setSearchInput] = useState(initialSearch);
+  const [searchTerm, setSearchTerm] = useState(initialSearch);
+  const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [selectedLevel, setSelectedLevel] = useState<string>('all');
-  const [selectedPriceType, setSelectedPriceType] = useState<string>('all');
+  const [selectedPriceType, setSelectedPriceType] = useState<string>(initialPriceType);
   const [selectedRating, setSelectedRating] = useState<number | 'all'>('all');
   const [selectedDurationRange, setSelectedDurationRange] = useState<string>('all');
-  const [sortBy, setSortBy] = useState('popular');
+  const [sortBy, setSortBy] = useState(initialSort);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 9;
+
+  const activeSidebarFilterCount = [
+    selectedLevel !== 'all',
+    selectedPriceType !== 'all',
+    selectedRating !== 'all',
+    selectedDurationRange !== 'all',
+  ].filter(Boolean).length;
+
+  // Close mobile filter drawer on Escape and lock body scroll while open
+  useEffect(() => {
+    if (!isMobileFilterOpen) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsMobileFilterOpen(false);
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isMobileFilterOpen]);
 
   /**
    * Fetch categories from backend API on mount
@@ -274,16 +313,178 @@ export default function CourseListingPage() {
   const startItem = totalCourses === 0 ? 0 : (currentPage - 1) * pageSize + 1;
   const endItem = Math.min(currentPage * pageSize, totalCourses);
 
+  // Shared Advanced Filter Controls (used by Desktop Sidebar & Mobile Drawer)
+  const renderFilterSections = (namePrefix: string) => (
+    <>
+      {/* Filter Section: Level */}
+      <div className="flex flex-col gap-2">
+        <span className="text-xs font-bold text-[#1c192c] dark:text-[#f4eeff] uppercase tracking-wider">
+          Trình độ
+        </span>
+        <div className="flex flex-col gap-2 mt-0.5">
+          {[
+            { id: 'all', label: 'Tất cả trình độ' },
+            { id: 'beginner', label: 'Mới bắt đầu' },
+            { id: 'intermediate', label: 'Trung cấp' },
+            { id: 'advanced', label: 'Nâng cao' },
+          ].map((item) => (
+            <label
+              key={item.id}
+              className="flex items-center justify-between text-xs text-[#4b4452] dark:text-[#cdc3d4] hover:text-[#1c192c] dark:hover:text-[#f4eeff] cursor-pointer select-none py-0.5"
+            >
+              <div className="flex items-center gap-2.5">
+                <input
+                  type="radio"
+                  name={`${namePrefix}-level-filter`}
+                  checked={selectedLevel === item.id}
+                  onChange={() => handleLevelSelect(item.id)}
+                  className="w-4 h-4 text-[#7240b8] focus:ring-0 cursor-pointer accent-[#7240b8]"
+                />
+                <span>{item.label}</span>
+              </div>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="h-px bg-[#f7f1ff] dark:bg-[#2b2438]" />
+
+      {/* Filter Section: Price Type */}
+      <div className="flex flex-col gap-2">
+        <span className="text-xs font-bold text-[#1c192c] dark:text-[#f4eeff] uppercase tracking-wider">
+          Hình thức giá
+        </span>
+        <div className="flex flex-col gap-2 mt-0.5">
+          {[
+            { id: 'all', label: 'Tất cả' },
+            { id: 'free', label: 'Miễn phí' },
+            { id: 'paid', label: 'Có phí' },
+          ].map((item) => (
+            <label
+              key={item.id}
+              className="flex items-center justify-between text-xs text-[#4b4452] dark:text-[#cdc3d4] hover:text-[#1c192c] dark:hover:text-[#f4eeff] cursor-pointer select-none py-0.5"
+            >
+              <div className="flex items-center gap-2.5">
+                <input
+                  type="radio"
+                  name={`${namePrefix}-price-type-filter`}
+                  checked={selectedPriceType === item.id}
+                  onChange={() => handlePriceTypeSelect(item.id)}
+                  className="w-4 h-4 text-[#7240b8] focus:ring-0 cursor-pointer accent-[#7240b8]"
+                />
+                <span>{item.label}</span>
+              </div>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="h-px bg-[#f7f1ff] dark:bg-[#2b2438]" />
+
+      {/* Filter Section: Rating */}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-[#1c192c] dark:text-[#f4eeff] uppercase tracking-wider">
+            Đánh giá
+          </span>
+          {selectedRating !== 'all' && (
+            <button
+              type="button"
+              onClick={() => handleRatingSelect(selectedRating)}
+              className="text-[11px] text-[#7240b8] dark:text-[#a87ffb] hover:underline cursor-pointer font-medium"
+            >
+              Bỏ chọn
+            </button>
+          )}
+        </div>
+        <div className="flex flex-col gap-2 mt-0.5">
+          {[
+            { val: 4.5, label: 'Từ 4.5 sao trở lên' },
+            { val: 4.0, label: 'Từ 4.0 sao trở lên' },
+            { val: 3.0, label: 'Từ 3.0 sao trở lên' },
+          ].map((item) => (
+            <label
+              key={item.val}
+              className="flex items-center justify-between text-xs text-[#4b4452] dark:text-[#cdc3d4] hover:text-[#1c192c] dark:hover:text-[#f4eeff] cursor-pointer select-none py-0.5"
+            >
+              <div className="flex items-center gap-2.5">
+                <input
+                  type="radio"
+                  name={`${namePrefix}-rating-filter`}
+                  checked={selectedRating === item.val}
+                  onChange={() => handleRatingSelect(item.val)}
+                  className="w-4 h-4 text-[#7240b8] focus:ring-0 cursor-pointer accent-[#7240b8]"
+                />
+                <div className="flex items-center gap-1 text-amber-500">
+                  <span
+                    className="material-symbols-outlined text-[15px]"
+                    style={{ fontVariationSettings: "'FILL' 1" }}
+                  >
+                    star
+                  </span>
+                  <span className="text-xs text-[#4b4452] dark:text-[#cdc3d4]">{item.label}</span>
+                </div>
+              </div>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="h-px bg-[#f7f1ff] dark:bg-[#2b2438]" />
+
+      {/* Filter Section: Duration */}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-[#1c192c] dark:text-[#f4eeff] uppercase tracking-wider">
+            Thời lượng học
+          </span>
+          {selectedDurationRange !== 'all' && (
+            <button
+              type="button"
+              onClick={() => handleDurationRangeSelect(selectedDurationRange)}
+              className="text-[11px] text-[#7240b8] dark:text-[#a87ffb] hover:underline cursor-pointer font-medium"
+            >
+              Bỏ chọn
+            </button>
+          )}
+        </div>
+        <div className="flex flex-col gap-2 mt-0.5">
+          {[
+            { id: 'lt-5', label: 'Dưới 5 giờ' },
+            { id: '5-15', label: '5 - 15 giờ' },
+            { id: 'gt-15', label: 'Trên 15 giờ' },
+          ].map((item) => (
+            <label
+              key={item.id}
+              className="flex items-center justify-between text-xs text-[#4b4452] dark:text-[#cdc3d4] hover:text-[#1c192c] dark:hover:text-[#f4eeff] cursor-pointer select-none py-0.5"
+            >
+              <div className="flex items-center gap-2.5">
+                <input
+                  type="radio"
+                  name={`${namePrefix}-duration-filter`}
+                  checked={selectedDurationRange === item.id}
+                  onChange={() => handleDurationRangeSelect(item.id)}
+                  className="w-4 h-4 text-[#7240b8] focus:ring-0 cursor-pointer accent-[#7240b8]"
+                />
+                <span>{item.label}</span>
+              </div>
+            </label>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+
   return (
     <AppShell>
-      <div className="max-w-[1440px] w-full mx-auto px-4 md:px-6 py-6 flex flex-col gap-6">
+      <div className="max-w-[1440px] w-full mx-auto px-4 md:px-6 py-5 md:py-6 flex flex-col gap-5 md:gap-6">
         {/* 1. Header & Exploration Hero Banner */}
-        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#ebe5ff] via-[#f7f1ff] to-[#f1ebff] dark:from-[#1d1926] dark:via-[#221d2d] dark:to-[#17141f] p-6 md:p-8 shadow-xs border border-[#f1ebff] dark:border-[#352e43]">
+        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#ebe5ff] via-[#f7f1ff] to-[#f1ebff] dark:from-[#1d1926] dark:via-[#221d2d] dark:to-[#17141f] p-5 sm:p-6 md:p-8 shadow-xs border border-[#f1ebff] dark:border-[#352e43]">
           <div className="absolute -right-12 -top-12 w-96 h-96 rounded-full bg-[#7240b8]/10 dark:bg-[#a87ffb]/10 blur-3xl pointer-events-none" />
 
-          <div className="relative z-10 flex flex-col md:flex-row items-start md:items-end justify-between gap-6">
+          <div className="relative z-10 flex flex-col md:flex-row items-start md:items-end justify-between gap-5 md:gap-6">
             <div className="max-w-2xl">
-              <div className="flex items-center gap-2 mb-2">
+              <div className="flex items-center gap-2 flex-wrap mb-2">
                 <span className="px-2.5 py-0.5 rounded-full bg-[#7240b8]/15 dark:bg-[#a87ffb]/20 text-[#7240b8] dark:text-[#a87ffb] text-[11px] font-bold tracking-wide uppercase">
                   Hệ sinh thái TMdemy
                 </span>
@@ -302,9 +503,9 @@ export default function CourseListingPage() {
             </div>
 
             {/* Live Quick Stats Badge */}
-            <div className="flex items-center gap-4 bg-white/80 dark:bg-[#1d1926]/90 backdrop-blur-md px-4 py-3 rounded-xl shadow-xs border border-[#f1ebff] dark:border-[#352e43]">
+            <div className="w-full md:w-auto flex items-center justify-around md:justify-start gap-4 bg-white/80 dark:bg-[#1d1926]/90 backdrop-blur-md px-4 py-3 rounded-xl shadow-xs border border-[#f1ebff] dark:border-[#352e43]">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-full bg-[#00855b]/20 flex items-center justify-center text-[#006947] dark:text-[#6ffbbe]">
+                <div className="w-8 h-8 rounded-full bg-[#00855b]/20 flex items-center justify-center text-[#006947] dark:text-[#6ffbbe] shrink-0">
                   <span className="material-symbols-outlined text-[18px]">verified_user</span>
                 </div>
                 <div className="flex flex-col">
@@ -316,7 +517,7 @@ export default function CourseListingPage() {
               <div className="h-8 w-px bg-[#cdc3d4]/40 dark:bg-[#352e43]" />
 
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-full bg-[#7240b8]/10 dark:bg-[#a87ffb]/20 flex items-center justify-center text-[#7240b8] dark:text-[#a87ffb]">
+                <div className="w-8 h-8 rounded-full bg-[#7240b8]/10 dark:bg-[#a87ffb]/20 flex items-center justify-center text-[#7240b8] dark:text-[#a87ffb] shrink-0">
                   <span className="material-symbols-outlined text-[18px]">menu_book</span>
                 </div>
                 <div className="flex flex-col">
@@ -330,11 +531,11 @@ export default function CourseListingPage() {
           </div>
         </div>
 
-        {/* 2. Sticky Filter & Search Control Panel */}
-        <div className="flex flex-col gap-4 bg-white dark:bg-[#1d1926] p-4 md:p-5 rounded-2xl shadow-xs border border-[#f1ebff] dark:border-[#352e43]">
-          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
+        {/* 2. Filter & Search Control Panel */}
+        <div className="flex flex-col gap-3.5 md:gap-4 bg-white dark:bg-[#1d1926] p-3.5 sm:p-4 md:p-5 rounded-2xl shadow-xs border border-[#f1ebff] dark:border-[#352e43]">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 md:gap-4">
             {/* Search Bar with Debounce indicator & Clear Button */}
-            <form onSubmit={handleSearchSubmit} className="relative flex-1">
+            <form onSubmit={handleSearchSubmit} className="relative flex-1 min-w-0">
               <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-[#7c7483] dark:text-[#968e9e] text-[20px]">
                 search
               </span>
@@ -342,14 +543,14 @@ export default function CourseListingPage() {
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Tìm theo tên khóa học (React, Python, Machine Learning, Web...)"
-                className="w-full h-11 pl-11 pr-28 bg-[#f7f1ff] dark:bg-[#221d2d] rounded-lg text-xs md:text-sm text-[#1c192c] dark:text-[#f4eeff] placeholder:text-[#7c7483] dark:placeholder:text-[#968e9e] focus:outline-none focus:bg-white dark:focus:bg-[#1d1926] focus:ring-1 focus:ring-[#7240b8] dark:focus:ring-[#a87ffb] transition-all border border-transparent dark:border-[#352e43] focus:border-[#7240b8]/30"
+                placeholder="Tìm theo tên khóa học (React, Python, AI...)"
+                className="w-full h-11 pl-10 sm:pl-11 pr-24 sm:pr-28 bg-[#f7f1ff] dark:bg-[#221d2d] rounded-lg text-xs md:text-sm text-[#1c192c] dark:text-[#f4eeff] placeholder:text-[#7c7483] dark:placeholder:text-[#968e9e] focus:outline-none focus:bg-white dark:focus:bg-[#1d1926] focus:ring-1 focus:ring-[#7240b8] dark:focus:ring-[#a87ffb] transition-all border border-transparent dark:border-[#352e43] focus:border-[#7240b8]/30"
               />
               {/* Typing Debounce Indicator (Wait ~700ms) */}
               {searchInput.trim() !== searchTerm && (
                 <span
                   title="Đang đợi dừng gõ..."
-                  className="material-symbols-outlined absolute right-24 top-1/2 -translate-y-1/2 text-[#7240b8] dark:text-[#a87ffb] animate-spin text-[16px] pointer-events-none"
+                  className="material-symbols-outlined absolute right-20 sm:right-24 top-1/2 -translate-y-1/2 text-[#7240b8] dark:text-[#a87ffb] animate-spin text-[16px] pointer-events-none"
                 >
                   progress_activity
                 </span>
@@ -359,7 +560,7 @@ export default function CourseListingPage() {
                 <button
                   type="button"
                   onClick={handleClearSearch}
-                  className="absolute right-24 top-1/2 -translate-y-1/2 p-1 text-[#7c7483] dark:text-[#968e9e] hover:text-[#1c192c] dark:hover:text-[#f4eeff] cursor-pointer"
+                  className="absolute right-20 sm:right-24 top-1/2 -translate-y-1/2 p-1 text-[#7c7483] dark:text-[#968e9e] hover:text-[#1c192c] dark:hover:text-[#f4eeff] cursor-pointer"
                   aria-label="Xóa nội dung tìm kiếm"
                 >
                   <span className="material-symbols-outlined text-[16px]">close</span>
@@ -367,21 +568,45 @@ export default function CourseListingPage() {
               )}
               <button
                 type="submit"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 px-3 py-1.5 rounded-md bg-[#ebe5ff] dark:bg-[#2b2438] text-[#4b4452] dark:text-[#cdc3d4] hover:text-[#7240b8] dark:hover:text-[#a87ffb] text-xs font-bold transition-colors cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2.5 sm:px-3 py-1.5 rounded-md bg-[#ebe5ff] dark:bg-[#2b2438] text-[#4b4452] dark:text-[#cdc3d4] hover:text-[#7240b8] dark:hover:text-[#a87ffb] text-xs font-bold transition-colors cursor-pointer"
               >
                 Tìm kiếm
               </button>
             </form>
 
-            {/* Sort Dropdown & View Mode Switcher */}
-            <div className="flex items-center gap-3 flex-wrap sm:flex-nowrap">
-              <div className="flex items-center gap-2 min-w-[200px]">
-                <span className="text-xs font-semibold text-[#635a72] dark:text-[#cdc3d4] whitespace-nowrap">Sắp xếp:</span>
-                <div className="relative w-full">
+            {/* Mobile Filter Trigger + Sort Dropdown + View Mode Switcher */}
+            <div className="flex items-center gap-2 sm:gap-3">
+              {/* Mobile/Tablet Filter Drawer Button (visible below lg) */}
+              <button
+                type="button"
+                onClick={() => setIsMobileFilterOpen(true)}
+                aria-expanded={isMobileFilterOpen}
+                aria-controls="mobile-course-filters-drawer"
+                className={`lg:hidden inline-flex items-center justify-center gap-1.5 h-11 px-3 sm:px-3.5 rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer border ${
+                  activeSidebarFilterCount > 0
+                    ? 'bg-[#ebe5ff] dark:bg-[#2b2438] text-[#7240b8] dark:text-[#a87ffb] border-[#7240b8]/30'
+                    : 'bg-[#f7f1ff] dark:bg-[#221d2d] text-[#1c192c] dark:text-[#f4eeff] border-transparent dark:border-[#352e43] hover:bg-[#ebe5ff] dark:hover:bg-[#2b2438]'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[18px]">tune</span>
+                <span>Bộ lọc</span>
+                {activeSidebarFilterCount > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#7240b8] dark:bg-[#a87ffb] text-white dark:text-[#1c192c] text-[10px] font-extrabold">
+                    {activeSidebarFilterCount}
+                  </span>
+                )}
+              </button>
+
+              <div className="flex items-center gap-2 flex-1 min-w-0 sm:flex-initial sm:min-w-[200px]">
+                <span className="hidden sm:inline text-xs font-semibold text-[#635a72] dark:text-[#cdc3d4] whitespace-nowrap">
+                  Sắp xếp:
+                </span>
+                <div className="relative w-full min-w-0">
                   <select
+                    aria-label="Sắp xếp khóa học"
                     value={sortBy}
                     onChange={(e) => handleSortChange(e.target.value)}
-                    className="w-full h-11 pl-3.5 pr-8 bg-[#f7f1ff] dark:bg-[#221d2d] text-[#1c192c] dark:text-[#f4eeff] text-xs font-medium rounded-lg appearance-none cursor-pointer focus:outline-none focus:bg-white dark:focus:bg-[#1d1926] border border-transparent dark:border-[#352e43] focus:border-[#7240b8]/30"
+                    className="w-full h-11 pl-3 pr-8 bg-[#f7f1ff] dark:bg-[#221d2d] text-[#1c192c] dark:text-[#f4eeff] text-xs font-medium rounded-lg appearance-none cursor-pointer focus:outline-none focus:bg-white dark:focus:bg-[#1d1926] border border-transparent dark:border-[#352e43] focus:border-[#7240b8]/30 truncate"
                   >
                     <option value="popular">Bán chạy nhất (Phổ biến)</option>
                     <option value="rating">Đánh giá cao nhất</option>
@@ -389,14 +614,14 @@ export default function CourseListingPage() {
                     <option value="newest">Mới nhất</option>
                     <option value="price-asc">Giá</option>
                   </select>
-                  <span className="material-symbols-outlined absolute right-2.5 top-1/2 -translate-y-1/2 text-[#635a72] dark:text-[#cdc3d4] pointer-events-none text-[18px]">
+                  <span className="material-symbols-outlined absolute right-2 top-1/2 -translate-y-1/2 text-[#635a72] dark:text-[#cdc3d4] pointer-events-none text-[18px]">
                     expand_more
                   </span>
                 </div>
               </div>
 
               {/* View Layout Toggle */}
-              <div className="flex items-center bg-[#f7f1ff] dark:bg-[#221d2d] p-1 rounded-lg">
+              <div className="hidden sm:flex items-center bg-[#f7f1ff] dark:bg-[#221d2d] p-1 rounded-lg shrink-0">
                 <button
                   onClick={() => setViewMode('grid')}
                   aria-label="Xem dạng lưới"
@@ -429,8 +654,8 @@ export default function CourseListingPage() {
                 <button
                   key={cat.id}
                   onClick={() => handleCategorySelect(cat.id)}
-                  className={`px-4 py-2 rounded-full text-xs font-bold transition-all shrink-0 cursor-pointer ${isActive
-                    ? 'bg-[#7240b8] dark:bg-[#a87ffb] text-white dark:text-[#1c192c] shadow-2xs scale-[1.02]'
+                  className={`px-3.5 sm:px-4 py-2 rounded-full text-xs font-bold transition-all shrink-0 cursor-pointer ${isActive
+                    ? 'bg-[#7240b8] dark:bg-[#a87ffb] text-white dark:text-[#1c192c] shadow-2xs'
                     : 'bg-[#f7f1ff] dark:bg-[#221d2d] hover:bg-[#ebe5ff] dark:hover:bg-[#2b2438] text-[#4b4452] dark:text-[#cdc3d4] hover:text-[#7240b8] dark:hover:text-[#a87ffb]'
                     }`}
                 >
@@ -441,16 +666,17 @@ export default function CourseListingPage() {
           </div>
         </div>
 
-        {/* 3. Main Workspace: Sidebar Filters + Course Grid */}
+        {/* 3. Main Workspace: Desktop Sidebar Filters + Course Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Filter Sidebar (3 cols) */}
-          <aside className="lg:col-span-3 w-full bg-white dark:bg-[#1d1926] p-5 rounded-2xl shadow-xs border border-[#f1ebff] dark:border-[#352e43] flex flex-col gap-4 sticky top-20">
+          {/* Desktop Left Filter Sidebar (3 cols, strictly sticky on lg+ only) */}
+          <aside className="hidden lg:flex lg:col-span-3 w-full bg-white dark:bg-[#1d1926] p-5 rounded-2xl shadow-xs border border-[#f1ebff] dark:border-[#352e43] flex-col gap-4 lg:sticky lg:top-20">
             <div className="flex items-center justify-between pb-3 border-b border-[#f7f1ff] dark:border-[#2b2438]">
               <div className="flex items-center gap-2 text-[#1c192c] dark:text-[#f4eeff] text-sm font-bold">
                 <span className="material-symbols-outlined text-[20px] text-[#7240b8] dark:text-[#a87ffb]">tune</span>
                 <span>Bộ lọc nâng cao</span>
               </div>
               <button
+                type="button"
                 onClick={handleResetFilters}
                 className="text-xs text-[#7240b8] dark:text-[#a87ffb] hover:underline font-bold cursor-pointer"
               >
@@ -458,168 +684,11 @@ export default function CourseListingPage() {
               </button>
             </div>
 
-            {/* Filter Section: Level */}
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-bold text-[#1c192c] dark:text-[#f4eeff] uppercase tracking-wider">
-                Trình độ
-              </span>
-              <div className="flex flex-col gap-2 mt-0.5">
-                {[
-                  { id: 'all', label: 'Tất cả trình độ' },
-                  { id: 'beginner', label: 'Mới bắt đầu' },
-                  { id: 'intermediate', label: 'Trung cấp' },
-                  { id: 'advanced', label: 'Nâng cao' },
-                ].map((item) => (
-                  <label
-                    key={item.id}
-                    className="flex items-center justify-between text-xs text-[#4b4452] dark:text-[#cdc3d4] hover:text-[#1c192c] dark:hover:text-[#f4eeff] cursor-pointer select-none"
-                  >
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="level-filter"
-                        checked={selectedLevel === item.id}
-                        onChange={() => handleLevelSelect(item.id)}
-                        className="w-4 h-4 text-[#7240b8] focus:ring-0 cursor-pointer accent-[#7240b8]"
-                      />
-                      <span>{item.label}</span>
-                    </div>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            <div className="h-px bg-[#f7f1ff] dark:bg-[#2b2438]" />
-
-            {/* Filter Section: Price Type */}
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-bold text-[#1c192c] dark:text-[#f4eeff] uppercase tracking-wider">
-                Hình thức giá
-              </span>
-              <div className="flex flex-col gap-2 mt-0.5">
-                {[
-                  { id: 'all', label: 'Tất cả' },
-                  { id: 'free', label: 'Miễn phí' },
-                  { id: 'paid', label: 'Có phí' },
-                ].map((item) => (
-                  <label
-                    key={item.id}
-                    className="flex items-center justify-between text-xs text-[#4b4452] dark:text-[#cdc3d4] hover:text-[#1c192c] dark:hover:text-[#f4eeff] cursor-pointer select-none"
-                  >
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="price-type-filter"
-                        checked={selectedPriceType === item.id}
-                        onChange={() => handlePriceTypeSelect(item.id)}
-                        className="w-4 h-4 text-[#7240b8] focus:ring-0 cursor-pointer accent-[#7240b8]"
-                      />
-                      <span>{item.label}</span>
-                    </div>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            <div className="h-px bg-[#f7f1ff] dark:bg-[#2b2438]" />
-
-            {/* Filter Section: Rating */}
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-[#1c192c] dark:text-[#f4eeff] uppercase tracking-wider">
-                  Đánh giá
-                </span>
-                {selectedRating !== 'all' && (
-                  <button
-                    type="button"
-                    onClick={() => handleRatingSelect(selectedRating)}
-                    className="text-[11px] text-[#7240b8] dark:text-[#a87ffb] hover:underline cursor-pointer font-medium"
-                  >
-                    Bỏ chọn
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-col gap-2 mt-0.5">
-                {[
-                  { val: 4.5, label: 'Từ 4.5 sao trở lên' },
-                  { val: 4.0, label: 'Từ 4.0 sao trở lên' },
-                  { val: 3.0, label: 'Từ 3.0 sao trở lên' },
-                ].map((item) => (
-                  <label
-                    key={item.val}
-                    className="flex items-center justify-between text-xs text-[#4b4452] dark:text-[#cdc3d4] hover:text-[#1c192c] dark:hover:text-[#f4eeff] cursor-pointer select-none"
-                  >
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="rating-filter"
-                        checked={selectedRating === item.val}
-                        onChange={() => handleRatingSelect(item.val)}
-                        className="w-4 h-4 text-[#7240b8] focus:ring-0 cursor-pointer accent-[#7240b8]"
-                      />
-                      <div className="flex items-center gap-1 text-amber-500">
-                        <span
-                          className="material-symbols-outlined text-[15px]"
-                          style={{ fontVariationSettings: "'FILL' 1" }}
-                        >
-                          star
-                        </span>
-                        <span className="text-xs text-[#4b4452] dark:text-[#cdc3d4]">{item.label}</span>
-                      </div>
-                    </div>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            <div className="h-px bg-[#f7f1ff] dark:bg-[#2b2438]" />
-
-            {/* Filter Section: Duration */}
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-[#1c192c] dark:text-[#f4eeff] uppercase tracking-wider">
-                  Thời lượng học
-                </span>
-                {selectedDurationRange !== 'all' && (
-                  <button
-                    type="button"
-                    onClick={() => handleDurationRangeSelect(selectedDurationRange)}
-                    className="text-[11px] text-[#7240b8] dark:text-[#a87ffb] hover:underline cursor-pointer font-medium"
-                  >
-                    Bỏ chọn
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-col gap-2 mt-0.5">
-                {[
-                  { id: 'lt-5', label: 'Dưới 5 giờ' },
-                  { id: '5-15', label: '5 - 15 giờ' },
-                  { id: 'gt-15', label: 'Trên 15 giờ' },
-                ].map((item) => (
-                  <label
-                    key={item.id}
-                    className="flex items-center justify-between text-xs text-[#4b4452] dark:text-[#cdc3d4] hover:text-[#1c192c] dark:hover:text-[#f4eeff] cursor-pointer select-none"
-                  >
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="duration-filter"
-                        checked={selectedDurationRange === item.id}
-                        onChange={() => handleDurationRangeSelect(item.id)}
-                        className="w-4 h-4 text-[#7240b8] focus:ring-0 cursor-pointer accent-[#7240b8]"
-                      />
-                      <span>{item.label}</span>
-                    </div>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            <div className="h-px bg-[#f7f1ff] dark:bg-[#2b2438]" />
+            {renderFilterSections('desktop')}
           </aside>
 
-          {/* Main Course Grid (9 cols) */}
-          <section className="lg:col-span-9 flex flex-col gap-6">
+          {/* Main Course Grid (9 cols on lg+, full width on mobile) */}
+          <section className="lg:col-span-9 min-w-0 flex flex-col gap-6">
             {/* Results summary bar */}
             <div className="flex items-center justify-between px-1 flex-wrap gap-2">
               <span className="text-xs md:text-sm text-[#635a72] dark:text-[#a9a0b2]">
@@ -913,6 +982,90 @@ export default function CourseListingPage() {
           </section>
         </div>
       </div>
+
+      {/* Mobile / Tablet Filter Drawer (Bottom Sheet on mobile, Side Sheet on sm..md) */}
+      {isMobileFilterOpen && (
+        <div
+          id="mobile-course-filters-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Bộ lọc khóa học nâng cao"
+          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end sm:flex-row sm:justify-end bg-black/50 backdrop-blur-xs animate-in fade-in duration-150"
+          onClick={() => setIsMobileFilterOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-sm max-h-[85vh] sm:h-full sm:max-h-none bg-white dark:bg-[#1d1926] rounded-t-2xl sm:rounded-none sm:rounded-l-2xl flex flex-col shadow-2xl border-t sm:border-t-0 sm:border-l border-[#f1ebff] dark:border-[#352e43] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Mobile Drag Handle */}
+            <div className="sm:hidden flex justify-center pt-2.5 pb-1 shrink-0">
+              <div className="w-10 h-1 rounded-full bg-[#cdc3d4] dark:bg-[#4b4359]" />
+            </div>
+
+            {/* Drawer Header */}
+            <div className="px-5 py-3.5 border-b border-[#f1ebff] dark:border-[#2b2438] flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 text-[#1c192c] dark:text-[#f4eeff] text-sm font-bold">
+                <span className="material-symbols-outlined text-[20px] text-[#7240b8] dark:text-[#a87ffb]">
+                  tune
+                </span>
+                <span>Bộ lọc nâng cao</span>
+                {activeSidebarFilterCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-[#ebe5ff] dark:bg-[#2b2438] text-[#7240b8] dark:text-[#a87ffb] text-[11px] font-bold">
+                    {activeSidebarFilterCount}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMobileFilterOpen(false)}
+                aria-label="Đóng bộ lọc"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#635a72] dark:text-[#b4a9c7] hover:bg-[#f7f1ff] dark:hover:bg-[#282136] transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+
+            {/* Scrollable Filter Sections */}
+            <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-4">
+              {renderFilterSections('mobile')}
+            </div>
+
+            {/* Sticky Drawer Footer */}
+            <div className="p-4 border-t border-[#f1ebff] dark:border-[#2b2438] bg-white dark:bg-[#1d1926] flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="flex-1 h-11 rounded-xl border border-[#e6dffa] dark:border-[#352e43] hover:bg-[#f7f1ff] dark:hover:bg-[#282136] text-[#4b4452] dark:text-[#cdc3d4] text-xs font-bold transition-colors cursor-pointer"
+              >
+                Đặt lại
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsMobileFilterOpen(false)}
+                className="flex-[1.6] h-11 rounded-xl bg-[#7240b8] hover:bg-[#5f339c] text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+              >
+                Xem {totalCourses} khóa học
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
+  );
+}
+
+export default function CourseListingPage() {
+  return (
+    <Suspense
+      fallback={
+        <AppShell>
+          <div className="w-full max-w-[1440px] mx-auto px-4 md:px-6 py-8">
+            <div className="h-40 rounded-2xl bg-white dark:bg-[#1d1926] border border-[#f1ebff] dark:border-[#2f2742] animate-pulse" />
+          </div>
+        </AppShell>
+      }
+    >
+      <CourseListingPageContent />
+    </Suspense>
   );
 }

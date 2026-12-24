@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/hooks/use-auth';
+import { courseService } from '@/services/course.service';
 import { recommendationService } from '@/services/recommendation.service';
 import { Course, mapApiCourseToCourse } from '@/types/course';
 import {
@@ -9,6 +10,125 @@ import {
   GetSimilarCoursesParams,
   RecommendationItem,
 } from '@/types/recommendation';
+
+export const RECOMMENDATION_TIMEOUT_MS = 8000;
+export const UPSTREAM_POPULAR_FALLBACK_REASON = 'UPSTREAM_UNAVAILABLE_POPULAR_FALLBACK';
+
+export interface PersonalizedFallbackResult {
+  courses: Course[];
+  recommendations: RecommendationItem[];
+  strategyUsed: string | null;
+  modelsUsed: string[];
+  fusionMethod: string | null;
+  fallbackUsed: boolean;
+  fallbackReason: string | null;
+  totalCandidatesRetrieved: number;
+  filteredCoursesCount: number;
+}
+
+/**
+ * Fetches personalized recommendations with an explicit timeout and AbortSignal support.
+ * If the upstream recommendation service fails (502/503/504/timeout/network error),
+ * degrades gracefully to real popular courses from `GET /api/courses/?sortBy=sold`
+ * so the Homepage never crashes or shows a full-page red error.
+ */
+export async function fetchPersonalizedWithPopularFallback(
+  params: GetPersonalizedRecommendationsParams,
+  options?: {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    fallbackToPopular?: boolean;
+  }
+): Promise<PersonalizedFallbackResult> {
+  const timeoutMs = options?.timeoutMs ?? RECOMMENDATION_TIMEOUT_MS;
+  const fallbackToPopular = options?.fallbackToPopular ?? true;
+  const externalSignal = options?.signal;
+  const requestedLimit = params.top_k ?? params.limit ?? 8;
+
+  const requestController = new AbortController();
+  let timedOut = false;
+
+  const handleExternalAbort = () => {
+    requestController.abort();
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      const abortErr = new Error('Aborted');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+    externalSignal.addEventListener('abort', handleExternalAbort, { once: true });
+  }
+
+  const timerId = setTimeout(() => {
+    timedOut = true;
+    requestController.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await recommendationService.getPersonalizedRecommendations(params, {
+      signal: requestController.signal,
+    });
+
+    if (response.success && response.data) {
+      const rawItems = response.data.recommendations || [];
+      return {
+        recommendations: rawItems,
+        strategyUsed: response.data.strategy_used || null,
+        modelsUsed: response.data.models_used || [],
+        fusionMethod: response.data.fusion_method || null,
+        fallbackUsed: Boolean(response.data.fallback_used),
+        fallbackReason: response.data.fallback_reason ?? null,
+        totalCandidatesRetrieved: response.data.total_candidates_retrieved ?? 0,
+        filteredCoursesCount: response.data.filtered_courses_count ?? 0,
+        courses: rawItems.map((item) => mapApiCourseToCourse(item.course)),
+      };
+    }
+
+    throw new Error(response.message || 'Không thể tải đề xuất cá nhân hóa.');
+  } catch (err: unknown) {
+    // Re-throw only when caller explicitly cancelled (e.g., component unmount)
+    if (externalSignal?.aborted && !timedOut) {
+      throw err;
+    }
+
+    if (!fallbackToPopular) {
+      throw err;
+    }
+
+    // Graceful fallback: load real popular courses from backend DB
+    const popularRes = await courseService.getCourses(
+      {
+        sortBy: 'sold',
+        limit: requestedLimit,
+      },
+      { signal: externalSignal }
+    );
+
+    if (popularRes.success && popularRes.data?.courses) {
+      const fallbackCourses = popularRes.data.courses.map(mapApiCourseToCourse);
+      return {
+        courses: fallbackCourses,
+        recommendations: [],
+        strategyUsed: 'popular_db_fallback',
+        modelsUsed: [],
+        fusionMethod: null,
+        fallbackUsed: true,
+        fallbackReason: UPSTREAM_POPULAR_FALLBACK_REASON,
+        totalCandidatesRetrieved: fallbackCourses.length,
+        filteredCoursesCount: 0,
+      };
+    }
+
+    throw err;
+  } finally {
+    clearTimeout(timerId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', handleExternalAbort);
+    }
+  }
+}
 
 export interface UseSimilarCoursesOptions extends GetSimilarCoursesParams {
   enabled?: boolean;
@@ -185,6 +305,8 @@ export function useSimilarCourses(
 
 export interface UsePersonalizedRecommendationsOptions extends GetPersonalizedRecommendationsParams {
   enabled?: boolean;
+  timeoutMs?: number;
+  fallbackToPopular?: boolean;
 }
 
 export interface UsePersonalizedRecommendationsReturn {
@@ -225,6 +347,8 @@ export function usePersonalizedRecommendations(
     preferred_level,
     preferred_category_names,
     preferred_topics,
+    timeoutMs = RECOMMENDATION_TIMEOUT_MS,
+    fallbackToPopular = true,
   } = options;
 
   const serializedCategories = Array.isArray(preferred_category_names)
@@ -288,7 +412,7 @@ export function usePersonalizedRecommendations(
       setError(null);
 
       try {
-        const response = await recommendationService.getPersonalizedRecommendations(
+        const result = await fetchPersonalizedWithPopularFallback(
           {
             top_k: top_k ?? limit,
             retrieval_depth,
@@ -300,33 +424,24 @@ export function usePersonalizedRecommendations(
             preferred_category_names: serializedCategories,
             preferred_topics: serializedTopics,
           },
-          { signal: controller.signal }
+          {
+            signal: controller.signal,
+            timeoutMs,
+            fallbackToPopular,
+          }
         );
 
         if (!isCurrent) return;
 
-        if (response.success && response.data) {
-          const rawItems = response.data.recommendations || [];
-          setRecommendations(rawItems);
-          setStrategyUsed(response.data.strategy_used || null);
-          setModelsUsed(response.data.models_used || []);
-          setFusionMethod(response.data.fusion_method || null);
-          setFallbackUsed(Boolean(response.data.fallback_used));
-          setFallbackReason(response.data.fallback_reason ?? null);
-          setTotalCandidatesRetrieved(response.data.total_candidates_retrieved ?? 0);
-          setFilteredCoursesCount(response.data.filtered_courses_count ?? 0);
-          setCourses(rawItems.map((item) => mapApiCourseToCourse(item.course)));
-        } else {
-          setCourses([]);
-          setRecommendations([]);
-          setStrategyUsed(null);
-          setModelsUsed([]);
-          setFusionMethod(null);
-          setFallbackUsed(false);
-          setFallbackReason(null);
-          setTotalCandidatesRetrieved(0);
-          setFilteredCoursesCount(0);
-        }
+        setRecommendations(result.recommendations);
+        setStrategyUsed(result.strategyUsed);
+        setModelsUsed(result.modelsUsed);
+        setFusionMethod(result.fusionMethod);
+        setFallbackUsed(result.fallbackUsed);
+        setFallbackReason(result.fallbackReason);
+        setTotalCandidatesRetrieved(result.totalCandidatesRetrieved);
+        setFilteredCoursesCount(result.filteredCoursesCount);
+        setCourses(result.courses);
       } catch (err: unknown) {
         if (!isCurrent) return;
         if (err instanceof Error && err.name === 'AbortError') return;
@@ -372,6 +487,8 @@ export function usePersonalizedRecommendations(
     preferred_level,
     serializedCategories,
     serializedTopics,
+    timeoutMs,
+    fallbackToPopular,
     reloadKey,
   ]);
 

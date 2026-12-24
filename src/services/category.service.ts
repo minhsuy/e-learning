@@ -10,7 +10,10 @@ export const categoryService = {
    * Lấy danh sách danh mục khóa học đang hoạt động
    * GET /api/categories/
    */
-  async getCategories(params?: GetCategoriesParams): Promise<GetCategoriesResponse> {
+  async getCategories(
+    params?: GetCategoriesParams,
+    options?: { signal?: AbortSignal }
+  ): Promise<GetCategoriesResponse> {
     const queryParams: Record<string, string | number | boolean | undefined> = {};
 
     if (params?.page !== undefined) queryParams.page = params.page;
@@ -21,6 +24,8 @@ export const categoryService = {
     return apiClient.get<GetCategoriesResponse>('/api/categories/', {
       params: queryParams,
       skipAuth: true,
+      signal: options?.signal,
+      cache: 'no-store',
     });
   },
 };
