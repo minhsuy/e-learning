@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/use-auth';
 import { UserRole } from '@/types/api';
@@ -13,6 +14,7 @@ export interface RouteGuardProps {
   requireAuth?: boolean;
   guestOnly?: boolean;
   fallbackUrl?: string;
+  redirectPath?: string;
 }
 
 /**
@@ -30,6 +32,16 @@ export function getDefaultRolePath(role?: UserRole): string {
   }
 }
 
+function buildLoginRedirectUrl(redirectPath?: string): string {
+  const currentPath =
+    typeof window !== 'undefined'
+      ? `${window.location.pathname}${window.location.search || ''}`
+      : redirectPath || '';
+  return currentPath && currentPath !== '/'
+    ? `/login?redirect=${encodeURIComponent(currentPath)}`
+    : '/login';
+}
+
 /**
  * RouteGuard protects views against unauthorized access while avoiding flash of unauthenticated content.
  */
@@ -39,6 +51,7 @@ export function RouteGuard({
   requireAuth = false,
   guestOnly = false,
   fallbackUrl,
+  redirectPath,
 }: RouteGuardProps) {
   const { user, isLoading, isAuthenticated, isLocked } = useAuth();
   const router = useRouter();
@@ -60,13 +73,9 @@ export function RouteGuard({
     }
 
     if (requireAuth && !isAuthenticated) {
-      const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
-      const loginUrl = currentPath && currentPath !== '/' 
-        ? `/login?redirect=${encodeURIComponent(currentPath)}` 
-        : '/login';
-      router.replace(loginUrl);
+      router.replace(buildLoginRedirectUrl(redirectPath));
     }
-  }, [isLoading, isAccountBlocked, guestOnly, requireAuth, isAuthenticated, user, router, fallbackUrl]);
+  }, [isLoading, isAccountBlocked, guestOnly, requireAuth, isAuthenticated, user, router, fallbackUrl, redirectPath]);
 
   // Loading state
   if (isLoading) {
@@ -88,9 +97,23 @@ export function RouteGuard({
     return null;
   }
 
-  // Auth guard: not logged in
+  // Auth guard: not logged in — show clean redirecting fallback while router.replace navigates
   if (requireAuth && !isAuthenticated) {
-    return null;
+    const loginHref = buildLoginRedirectUrl(redirectPath);
+    return (
+      <div className="min-h-[50vh] flex flex-col items-center justify-center p-8 text-center text-muted-foreground gap-3">
+        <Loader2 className="w-7 h-7 animate-spin text-primary" />
+        <p className="text-sm font-medium text-foreground">
+          Đang chuyển hướng đến trang đăng nhập...
+        </p>
+        <Link
+          href={loginHref}
+          className="text-xs font-semibold text-primary hover:underline underline-offset-4"
+        >
+          Nhấn vào đây nếu trình duyệt không tự động chuyển hướng
+        </Link>
+      </div>
+    );
   }
 
   // Role guard: logged in but forbidden role

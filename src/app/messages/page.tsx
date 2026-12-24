@@ -2,7 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/app-shell';
 import { MessageBubble } from '@/components/chat/message-bubble';
 import { NewConversationModal } from '@/components/chat/new-conversation-modal';
@@ -17,10 +17,9 @@ import { useSoundSetting, playNotificationSound } from '@/lib/sound';
 type FilterCategory = 'all' | 'instructor' | 'group';
 
 function MessagesContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const queryConvId = searchParams.get('conversationId');
-  const { user, status: authStatus, isAuthenticated } = useAuth();
+  const { user, isAuthenticated } = useAuth();
 
   // Conversations state
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -38,10 +37,23 @@ function MessagesContent() {
   // Mobile navigation state: false = show conversation list, true = show chat thread
   const [mobileShowThread, setMobileShowThread] = useState(false);
 
-  // Scroll management
+  // Scroll & timer management
   const messageStreamRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef<boolean>(true);
   const typingTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const activeIdRef = useRef<string | null>(activeId);
+
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
+
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current) {
+        clearTimeout(typingTimerRef.current);
+      }
+    };
+  }, []);
 
   // 1. Fetch Conversations List
   const fetchConversations = useCallback(async () => {
@@ -58,7 +70,7 @@ function MessagesContent() {
           if (queryConvId && res.data.some((c) => (c.id || c._id) === queryConvId)) {
             setActiveId(queryConvId);
             setMobileShowThread(true);
-          } else if (!activeId) {
+          } else if (!activeIdRef.current) {
             const first = res.data[0];
             setActiveId(first.id || first._id || null);
           }
@@ -72,23 +84,17 @@ function MessagesContent() {
     } finally {
       setIsLoadingConversations(false);
     }
-  }, [isAuthenticated, activeId, queryConvId]);
+  }, [isAuthenticated, queryConvId]);
 
   useEffect(() => {
+    if (!isAuthenticated) return;
+
     let isCancelled = false;
 
     const initPage = async () => {
       await Promise.resolve();
       if (isCancelled) return;
-
-      if (authStatus === 'unauthenticated') {
-        router.push('/login?redirect=/messages');
-        return;
-      }
-
-      if (isAuthenticated) {
-        await fetchConversations();
-      }
+      await fetchConversations();
     };
 
     void initPage();
@@ -96,16 +102,11 @@ function MessagesContent() {
     return () => {
       isCancelled = true;
     };
-  }, [authStatus, isAuthenticated, router, fetchConversations]);
+  }, [isAuthenticated, fetchConversations]);
 
   const currentUserId = user?.id || (user as { _id?: string })?._id || '';
   const { soundEnabled, toggleSound } = useSoundSetting();
   const { socket } = useSocket();
-
-  const activeIdRef = useRef<string | null>(activeId);
-  useEffect(() => {
-    activeIdRef.current = activeId;
-  }, [activeId]);
 
   // Join all conversation rooms on socket connect / conversations update to receive realtime messages across rooms
   useEffect(() => {
@@ -333,34 +334,8 @@ function MessagesContent() {
     }
   };
 
-  // State: Unauthorized / Guest Prompt
-  if (authStatus === 'unauthenticated') {
-    return (
-      <AppShell>
-        <div className="flex flex-col items-center justify-center min-h-[60vh] p-6 text-center">
-          <div className="w-16 h-16 rounded-full bg-[#f7f1ff] dark:bg-[#282136] flex items-center justify-center text-[#7240b8] dark:text-[#a87ffb] mb-4">
-            <span className="material-symbols-outlined text-[36px]">lock</span>
-          </div>
-          <h2 className="text-xl font-bold text-[#1c192c] dark:text-[#f4eeff] mb-2">
-            Đăng nhập để sử dụng tính năng Tin nhắn
-          </h2>
-          <p className="text-sm text-[#635a72] dark:text-[#b4a9c7] max-w-md mb-6">
-            Bạn cần đăng nhập tài khoản học viên để trao đổi trực tiếp với giảng viên và tham gia nhóm học tập.
-          </p>
-          <Link
-            href="/login?redirect=/messages"
-            className="px-6 py-2.5 rounded-xl bg-[#7240b8] hover:bg-[#5f339c] text-white text-sm font-bold shadow-sm transition-all"
-          >
-            Đăng nhập ngay
-          </Link>
-        </div>
-      </AppShell>
-    );
-  }
-
   return (
-    <AppShell>
-      <div className="flex flex-col w-full h-[calc(100vh-4rem)] overflow-hidden bg-[#fdf8ff] dark:bg-[#16131e]">
+    <div className="flex flex-col w-full h-[calc(100vh-4rem)] overflow-hidden bg-[#fdf8ff] dark:bg-[#16131e]">
         <div className="flex flex-1 h-full overflow-hidden p-3 md:p-4 gap-4">
           {/* ========================================================== */}
           {/* LEFT PANEL: Conversation List */}
@@ -924,7 +899,6 @@ function MessagesContent() {
             )}
           </main>
         </div>
-      </div>
 
       {/* New Conversation Modal */}
       <NewConversationModal
@@ -941,22 +915,143 @@ function MessagesContent() {
           setMobileShowThread(true);
         }}
       />
-    </AppShell>
+    </div>
   );
+}
+
+function MessagesGuestPrompt() {
+  const searchParams = useSearchParams();
+  const queryConvId = searchParams.get('conversationId');
+  const redirectTarget = queryConvId
+    ? `/messages?conversationId=${encodeURIComponent(queryConvId)}`
+    : '/messages';
+  const loginHref = `/login?redirect=${encodeURIComponent(redirectTarget)}`;
+
+  return (
+    <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col gap-6">
+      {/* Breadcrumb & Page Title */}
+      <section className="flex flex-col gap-2">
+        <nav className="flex items-center gap-2 text-xs font-medium text-[#635a72] dark:text-[#b4a9c7]">
+          <Link href="/" className="hover:text-[#7240b8] transition-colors flex items-center gap-1">
+            <span className="material-symbols-outlined text-[16px]">home</span>
+            <span>Trang chủ</span>
+          </Link>
+          <span className="text-[#cdc3d4] dark:text-[#4b4359]">/</span>
+          <span className="text-[#1c192c] dark:text-[#f4eeff] font-semibold">Tin nhắn</span>
+        </nav>
+
+        <div>
+          <h1 className="font-heading font-extrabold text-2xl lg:text-3xl text-[#1c192c] dark:text-[#f4eeff] tracking-tight">
+            Tin nhắn
+          </h1>
+          <p className="text-sm text-[#635a72] dark:text-[#b4a9c7] mt-1">
+            Trao đổi trực tiếp cùng giảng viên và kết nối với nhóm học tập của bạn.
+          </p>
+        </div>
+      </section>
+
+      {/* Guest Login Prompt Card */}
+      <div className="p-8 md:p-12 text-center rounded-2xl bg-white dark:bg-[#1d1926] border border-[#f1ebff] dark:border-[#2f2742] shadow-xs flex flex-col items-center justify-center gap-5">
+        <div className="relative">
+          <div className="w-16 h-16 rounded-2xl bg-[#f7f1ff] dark:bg-[#282136] border border-[#e6dffa] dark:border-[#3d3252] flex items-center justify-center text-[#7240b8] dark:text-[#a87ffb] shadow-2xs">
+            <span className="material-symbols-outlined text-[34px]">forum</span>
+          </div>
+          <span className="absolute -bottom-1.5 -right-1.5 w-7 h-7 rounded-full bg-[#7240b8] text-white flex items-center justify-center ring-4 ring-white dark:ring-[#1d1926] shadow-xs">
+            <span className="material-symbols-outlined text-[15px]">lock</span>
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-1.5 max-w-md">
+          <h2 className="font-heading font-bold text-lg md:text-xl text-[#1c192c] dark:text-[#f4eeff]">
+            Hãy đăng nhập để xem tin nhắn của bạn
+          </h2>
+          <p className="text-xs md:text-sm text-[#635a72] dark:text-[#b4a9c7] leading-relaxed">
+            Đăng nhập tài khoản TMdemy để nhắn tin trực tiếp với giảng viên, nhận hỗ trợ bài học
+            và theo dõi các cuộc trò chuyện trong nhóm học tập.
+          </p>
+        </div>
+
+        {/* Highlights */}
+        <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-semibold text-[#5b27a1] dark:text-[#d6c4ff]">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f7f1ff] dark:bg-[#282136] border border-[#ebe5ff] dark:border-[#352e43]">
+            <span className="material-symbols-outlined text-[14px]">verified</span>
+            <span>Hỗ trợ trực tiếp từ giảng viên</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f7f1ff] dark:bg-[#282136] border border-[#ebe5ff] dark:border-[#352e43]">
+            <span className="material-symbols-outlined text-[14px]">bolt</span>
+            <span>Đồng bộ thời gian thực</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f7f1ff] dark:bg-[#282136] border border-[#ebe5ff] dark:border-[#352e43]">
+            <span className="material-symbols-outlined text-[14px]">groups</span>
+            <span>Nhóm thảo luận khóa học</span>
+          </span>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+          <Link
+            href={loginHref}
+            className="px-6 py-2.5 rounded-xl bg-[#7240b8] hover:bg-[#5f339c] text-white text-sm font-bold shadow-md shadow-[#7240b8]/20 transition-all flex items-center gap-2 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[18px]">login</span>
+            <span>Đăng nhập ngay</span>
+          </Link>
+          <Link
+            href="/register"
+            className="px-5 py-2.5 rounded-xl border border-[#e6dffa] dark:border-[#352e43] hover:bg-[#f7f1ff] dark:hover:bg-[#282136] text-[#1c192c] dark:text-[#f4eeff] text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[18px]">person_add</span>
+            <span>Đăng ký tài khoản</span>
+          </Link>
+          <Link
+            href="/courses"
+            className="px-5 py-2.5 rounded-xl border border-transparent hover:bg-[#f7f1ff] dark:hover:bg-[#282136] text-[#635a72] dark:text-[#b4a9c7] text-sm font-semibold transition-all flex items-center gap-1.5 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[18px]">explore</span>
+            <span>Khám phá khóa học</span>
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MessagesGate() {
+  const { isLoading, isAuthenticated, isLocked, user } = useAuth();
+  const isAccountBlocked = isLocked || Boolean(user && user.status?.toUpperCase() === 'INACTIVE');
+
+  if (isLoading) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3 text-[#635a72] dark:text-[#b4a9c7]">
+        <div className="w-8 h-8 border-3 border-[#7240b8] border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm font-medium">Đang kiểm tra trạng thái đăng nhập...</p>
+      </div>
+    );
+  }
+
+  if (isAccountBlocked) {
+    return null;
+  }
+
+  if (!isAuthenticated) {
+    return <MessagesGuestPrompt />;
+  }
+
+  return <MessagesContent />;
 }
 
 export default function MessagesPage() {
   return (
-    <Suspense
-      fallback={
-        <AppShell>
+    <AppShell>
+      <Suspense
+        fallback={
           <div className="flex items-center justify-center min-h-[60vh]">
             <div className="w-8 h-8 border-3 border-[#7240b8] border-t-transparent rounded-full animate-spin" />
           </div>
-        </AppShell>
-      }
-    >
-      <MessagesContent />
-    </Suspense>
+        }
+      >
+        <MessagesGate />
+      </Suspense>
+    </AppShell>
   );
 }

@@ -12,7 +12,7 @@
 
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 const STORAGE_KEY = 'tmdemy_sound_enabled';
 const EVENT_NAME = 'tmdemy_sound_setting_changed';
@@ -146,47 +146,48 @@ export function playNotificationSound(options: PlaySoundOptions = {}): void {
   }
 }
 
+function subscribeSoundSetting(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === STORAGE_KEY) callback();
+  };
+  const handleCustomEvent = () => callback();
+
+  window.addEventListener('storage', handleStorage);
+  window.addEventListener(EVENT_NAME, handleCustomEvent);
+
+  return () => {
+    window.removeEventListener('storage', handleStorage);
+    window.removeEventListener(EVENT_NAME, handleCustomEvent);
+  };
+}
+
+function getServerSoundSnapshot(): boolean {
+  return true;
+}
+
 /**
  * React hook to synchronize sound notification toggle state across components.
+ * Uses useSyncExternalStore so SSR and client hydration never mismatch.
  */
 export function useSoundSetting() {
-  const [soundEnabled, setSoundState] = useState<boolean>(() => isSoundEnabled());
-
-  useEffect(() => {
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY) {
-        setSoundState(e.newValue !== 'false');
-      }
-    };
-
-    const handleCustomEvent = (e: Event) => {
-      const customEvent = e as CustomEvent<{ enabled: boolean }>;
-      if (customEvent.detail && typeof customEvent.detail.enabled === 'boolean') {
-        setSoundState(customEvent.detail.enabled);
-      }
-    };
-
-    window.addEventListener('storage', handleStorage);
-    window.addEventListener(EVENT_NAME, handleCustomEvent);
-
-    return () => {
-      window.removeEventListener('storage', handleStorage);
-      window.removeEventListener(EVENT_NAME, handleCustomEvent);
-    };
-  }, []);
+  const soundEnabled = useSyncExternalStore(
+    subscribeSoundSetting,
+    isSoundEnabled,
+    getServerSoundSnapshot
+  );
 
   const toggleSound = useCallback(() => {
-    const next = !soundEnabled;
-    setSoundState(next);
+    const next = !isSoundEnabled();
     setSoundEnabled(next);
     if (next) {
       // Provide an immediate gentle sound preview so the user knows audio works
       playNotificationSound();
     }
-  }, [soundEnabled]);
+  }, []);
 
   const updateSound = useCallback((val: boolean) => {
-    setSoundState(val);
     setSoundEnabled(val);
     if (val) {
       playNotificationSound();
