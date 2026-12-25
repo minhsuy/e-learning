@@ -422,4 +422,33 @@ test('3. Modular Stitch Homepage Components — Real Data & State Coverage', asy
     );
     assert.ok(emptyHtml.includes('Danh sách giảng viên đang được cập nhật'));
   });
+
+  await t.test('DashboardHeader renders compact mobile search trigger & non-wrapping guest CTAs', () => {
+    const load = loader({
+      'next/link': nextLinkMock,
+      'next/navigation': { useRouter: () => ({ push: () => {} }) },
+      '@/hooks/use-auth': {
+        useAuth: () => ({ user: null, status: 'unauthenticated', isAuthenticated: false, logout: async () => {} }),
+      },
+      '@/contexts/gamification-context': {
+        useGamification: () => ({ xpSummary: null, streak: null, isLoading: false }),
+      },
+      '@/components/common/theme-toggle': {
+        ThemeToggle: () => React.createElement('button', { 'aria-label': 'Theme' }, 'T'),
+      },
+      '@/components/notification/notification-popover': {
+        NotificationPopover: () => null,
+      },
+      '@/components/gamification/streak-weekly-card': {
+        StreakHeaderBadge: () => null,
+      },
+      '@/lib/toast': { toast: { success: () => {}, error: () => {} } },
+    });
+
+    const { DashboardHeader } = load('@/components/layout/dashboard-header');
+    const html = renderToStaticMarkup(React.createElement(DashboardHeader));
+    assert.ok(html.includes('aria-label="Mở tìm kiếm khóa học"'), 'Mobile search trigger must be present');
+    assert.ok(html.includes('hidden sm:block relative flex-1 min-w-0 max-w-lg'), 'Desktop search must hide below sm and allow shrinking');
+    assert.ok(html.includes('whitespace-nowrap'), 'Guest auth buttons must not wrap or clip on narrow phones');
+  });
 });

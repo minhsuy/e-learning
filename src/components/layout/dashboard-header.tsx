@@ -3,7 +3,21 @@
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Menu, LogOut, User as UserIcon, BookOpen, Award, Settings as SettingsIcon, ShoppingBag, Bell, Trophy, GraduationCap, ShieldCheck } from 'lucide-react';
+import {
+  Menu,
+  Search,
+  X,
+  LogOut,
+  User as UserIcon,
+  BookOpen,
+  Award,
+  Settings as SettingsIcon,
+  ShoppingBag,
+  Bell,
+  Trophy,
+  GraduationCap,
+  ShieldCheck,
+} from 'lucide-react';
 import { ThemeToggle } from '@/components/common/theme-toggle';
 import { NotificationPopover } from '@/components/notification/notification-popover';
 import { useAuth } from '@/hooks/use-auth';
@@ -38,8 +52,51 @@ export function DashboardHeader({ onToggleSidebar }: HeaderProps) {
   const { user, status, isAuthenticated, logout } = useAuth();
   const { xpSummary, streak, isLoading: isGamificationLoading } = useGamification();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const [avatarError, setAvatarError] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const desktopSearchRef = useRef<HTMLInputElement>(null);
+  const mobileSearchRef = useRef<HTMLInputElement>(null);
+
+  // Focus mobile search input when expanded
+  useEffect(() => {
+    if (isMobileSearchOpen) {
+      mobileSearchRef.current?.focus();
+    }
+  }, [isMobileSearchOpen]);
+
+  // Global Ctrl+K / Cmd+K shortcut to focus search & Escape to close mobile search
+  useEffect(() => {
+    const handleGlobalKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        if (window.innerWidth < 640) {
+          setIsMobileSearchOpen(true);
+        } else {
+          desktopSearchRef.current?.focus();
+        }
+      } else if (event.key === 'Escape' && isMobileSearchOpen) {
+        setIsMobileSearchOpen(false);
+      }
+    };
+
+    document.addEventListener('keydown', handleGlobalKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleGlobalKeyDown);
+    };
+  }, [isMobileSearchOpen]);
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = searchQuery.trim();
+    setIsMobileSearchOpen(false);
+    if (trimmed) {
+      router.push(`/courses?search=${encodeURIComponent(trimmed)}`);
+    } else {
+      router.push('/courses');
+    }
+  };
 
   // Close dropdown on outside click, touchstart, and Escape key
   useEffect(() => {
@@ -84,33 +141,89 @@ export function DashboardHeader({ onToggleSidebar }: HeaderProps) {
   };
 
   return (
-    <header className="fixed top-0 left-0 lg:left-72 right-0 h-16 bg-white/95 dark:bg-[#17141f]/95 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-40 px-4 md:px-6 flex items-center justify-between gap-4 border-b border-[#f1ebff] dark:border-[#2b2438] transition-colors duration-150">
-      {/* Mobile Hamburger Button */}
-      <button
-        onClick={onToggleSidebar}
-        aria-label="Mở thanh điều hướng"
-        className="lg:hidden p-2 rounded-lg text-[#635a72] dark:text-[#cdc3d4] hover:bg-[#f7f1ff] dark:hover:bg-[#221d2d] transition-colors cursor-pointer"
-      >
-        <Menu className="w-6 h-6" />
-      </button>
+    <header className="fixed top-0 left-0 lg:left-72 right-0 h-16 bg-white/95 dark:bg-[#17141f]/95 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-40 px-3 sm:px-4 md:px-6 flex items-center justify-between gap-2 sm:gap-3 md:gap-4 border-b border-[#f1ebff] dark:border-[#2b2438] transition-colors duration-150">
+      {/* Mobile Expanded Search Overlay (< 640px) */}
+      {isMobileSearchOpen ? (
+        <form
+          onSubmit={handleSearchSubmit}
+          className="flex sm:hidden items-center gap-2 w-full min-w-0 animate-in fade-in duration-150"
+        >
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#7c7483] dark:text-[#968e9e] pointer-events-none" />
+            <input
+              ref={mobileSearchRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm kiếm khóa học, chủ đề..."
+              aria-label="Tìm kiếm khóa học"
+              className="w-full h-10 pl-9 pr-14 bg-[#f7f1ff] dark:bg-[#221d2d] rounded-lg text-sm text-[#1c192c] dark:text-[#f4eeff] placeholder:text-[#7c7483] dark:placeholder:text-[#968e9e] focus:outline-none focus:bg-white dark:focus:bg-[#1d1926] focus:ring-1 focus:ring-[#7240b8] dark:focus:ring-[#a87ffb] border border-transparent dark:border-[#352e43]"
+            />
+            <button
+              type="submit"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[#7240b8] hover:bg-[#5f339d] text-white text-xs font-semibold transition-colors cursor-pointer"
+            >
+              Tìm
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsMobileSearchOpen(false)}
+            aria-label="Đóng tìm kiếm"
+            className="p-2 rounded-lg text-[#635a72] dark:text-[#cdc3d4] hover:bg-[#f7f1ff] dark:hover:bg-[#221d2d] transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </form>
+      ) : (
+        <>
+          {/* Left Group: Mobile Menu + Mobile Search Trigger + Desktop Search Bar */}
+          <div className="flex items-center gap-1.5 sm:gap-3 flex-1 min-w-0">
+            {/* Mobile Hamburger Button */}
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              aria-label="Mở thanh điều hướng"
+              className="lg:hidden p-2 rounded-lg text-[#635a72] dark:text-[#cdc3d4] hover:bg-[#f7f1ff] dark:hover:bg-[#221d2d] transition-colors cursor-pointer shrink-0"
+            >
+              <Menu className="w-5 h-5 sm:w-6 sm:h-6" />
+            </button>
 
-      {/* Search Bar Input */}
-      <div className="relative flex-1 max-w-lg">
-        <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-[#7c7483] dark:text-[#968e9e] text-[20px] pointer-events-none">
-          search
-        </span>
-        <input
-          type="text"
-          placeholder="Tìm kiếm khóa học, giảng viên, chủ đề..."
-          className="w-full h-10 pl-10 pr-20 bg-[#f7f1ff] dark:bg-[#221d2d] rounded-lg text-xs md:text-sm text-[#1c192c] dark:text-[#f4eeff] placeholder:text-[#7c7483] dark:placeholder:text-[#968e9e] focus:outline-none focus:bg-white dark:focus:bg-[#1d1926] focus:ring-1 focus:ring-[#7240b8] dark:focus:ring-[#a87ffb] shadow-[0_1px_3px_rgba(0,0,0,0.02)] transition-all border border-transparent dark:border-[#352e43]"
-        />
-        <div className="hidden sm:flex absolute right-2.5 top-1/2 -translate-y-1/2 items-center px-1.5 py-0.5 rounded bg-[#ebe5ff] dark:bg-[#2b2438] text-[#4b4452] dark:text-[#cdc3d4] text-[11px] font-semibold">
-          Ctrl + K
-        </div>
-      </div>
+            {/* Mobile Search Icon Button (< 640px) — avoids squished input & right-side overflow */}
+            <button
+              type="button"
+              onClick={() => setIsMobileSearchOpen(true)}
+              aria-label="Mở tìm kiếm khóa học"
+              className="sm:hidden p-2 rounded-lg text-[#635a72] dark:text-[#cdc3d4] bg-[#f7f1ff] dark:bg-[#221d2d] hover:text-[#7240b8] dark:hover:text-[#a87ffb] transition-colors cursor-pointer shrink-0"
+            >
+              <Search className="w-4 h-4" />
+            </button>
 
-      {/* Right User & Utility Items */}
-      <div className="flex items-center gap-2 md:gap-3 shrink-0">
+            {/* Tablet & Desktop Search Bar Input (>= 640px) */}
+            <form
+              onSubmit={handleSearchSubmit}
+              className="hidden sm:block relative flex-1 min-w-0 max-w-lg"
+            >
+              <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-[#7c7483] dark:text-[#968e9e] text-[20px] pointer-events-none">
+                search
+              </span>
+              <input
+                ref={desktopSearchRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm kiếm khóa học, giảng viên, chủ đề..."
+                aria-label="Tìm kiếm khóa học"
+                className="w-full h-10 pl-10 pr-3 md:pr-20 bg-[#f7f1ff] dark:bg-[#221d2d] rounded-lg text-xs md:text-sm text-[#1c192c] dark:text-[#f4eeff] placeholder:text-[#7c7483] dark:placeholder:text-[#968e9e] focus:outline-none focus:bg-white dark:focus:bg-[#1d1926] focus:ring-1 focus:ring-[#7240b8] dark:focus:ring-[#a87ffb] shadow-[0_1px_3px_rgba(0,0,0,0.02)] transition-all border border-transparent dark:border-[#352e43]"
+              />
+              <div className="hidden md:flex absolute right-2.5 top-1/2 -translate-y-1/2 items-center px-1.5 py-0.5 rounded bg-[#ebe5ff] dark:bg-[#2b2438] text-[#4b4452] dark:text-[#cdc3d4] text-[11px] font-semibold pointer-events-none">
+                Ctrl + K
+              </div>
+            </form>
+          </div>
+
+          {/* Right User & Utility Items */}
+          <div className="flex items-center gap-1.5 sm:gap-2 md:gap-3 shrink-0">
         {/* Streak Badge (Only for Authenticated Users, shared via GamificationContext) */}
         {isAuthenticated && (
           <StreakHeaderBadge streak={streak} isLoading={isGamificationLoading} />
@@ -182,7 +295,7 @@ export function DashboardHeader({ onToggleSidebar }: HeaderProps) {
                 role="menu"
                 aria-orientation="vertical"
                 aria-labelledby="user-menu-button"
-                className="absolute right-0 top-full mt-2 w-64 rounded-xl bg-white dark:bg-[#1d1926] shadow-[0_12px_28px_rgba(0,0,0,0.12),0_4px_10px_rgba(0,0,0,0.06)] dark:shadow-2xl border border-[#f1ebff] dark:border-[#352e43] py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150"
+                className="absolute right-0 top-full mt-2 w-64 max-w-[calc(100vw-1.5rem)] rounded-xl bg-white dark:bg-[#1d1926] shadow-[0_12px_28px_rgba(0,0,0,0.12),0_4px_10px_rgba(0,0,0,0.06)] dark:shadow-2xl border border-[#f1ebff] dark:border-[#352e43] py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150"
               >
                 {/* User Identity Header */}
                 <div className="px-4 py-2.5 border-b border-[#f7f1ff] dark:border-[#2b2438] flex items-center gap-3">
@@ -348,22 +461,24 @@ export function DashboardHeader({ onToggleSidebar }: HeaderProps) {
           </div>
         ) : (
           /* Guest Buttons: Login & Register */
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <Link
               href="/login"
-              className="px-3 py-1.5 rounded-lg text-xs md:text-[13px] font-semibold text-[#7240b8] dark:text-[#a87ffb] hover:bg-[#f7f1ff] dark:hover:bg-[#221d2d] transition-colors"
+              className="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs md:text-[13px] font-semibold text-[#7240b8] dark:text-[#a87ffb] hover:bg-[#f7f1ff] dark:hover:bg-[#221d2d] transition-colors whitespace-nowrap"
             >
               Đăng nhập
             </Link>
             <Link
               href="/register"
-              className="px-3.5 py-1.5 rounded-lg text-xs md:text-[13px] font-semibold bg-[#7240b8] hover:bg-[#5f339d] text-white shadow-xs transition-colors"
+              className="px-3 sm:px-3.5 py-1.5 rounded-lg text-xs md:text-[13px] font-semibold bg-[#7240b8] hover:bg-[#5f339d] text-white shadow-xs transition-colors whitespace-nowrap"
             >
               Đăng ký
             </Link>
           </div>
         )}
-      </div>
+          </div>
+        </>
+      )}
     </header>
   );
 }

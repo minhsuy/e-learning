@@ -80,7 +80,7 @@ export function NotificationPopover() {
         <div
           role="dialog"
           aria-label="Hộp thông báo"
-          className="absolute right-0 mt-2 w-[340px] sm:w-[380px] bg-white dark:bg-[#1a1622] rounded-2xl shadow-xl border border-[#ece4f8] dark:border-[#2f273d] overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-150 origin-top-right"
+          className="fixed inset-x-3 top-[4.5rem] sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-[380px] bg-white dark:bg-[#1a1622] rounded-2xl shadow-xl border border-[#ece4f8] dark:border-[#2f273d] overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-150 origin-top-right"
         >
           {/* Header */}
           <div className="p-3.5 border-b border-[#f3edfd] dark:border-[#2b2438] flex items-center justify-between">
